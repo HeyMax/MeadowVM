@@ -41,13 +41,26 @@ func Seed(path, id, hostname, user, authorizedKey string) error {
 		"    permissions: '0400'\n"+
 		"    content: |\n"+
 		"      permit nopass %s as root\n", user)
-	if user == "debian" {
-		account = "    groups: [sudo]\n" +
+	if user != "alpine" {
+		group := "wheel"
+		if user == "debian" || user == "ubuntu" {
+			group = "sudo"
+		}
+		account = "    groups: [" + group + "]\n" +
 			"    shell: /bin/bash\n" +
 			"    lock_passwd: true\n"
 		extraFiles = ""
 	}
-	data := fmt.Sprintf("#cloud-config\n"+
+	// Fedora 45's early cloud-init runs before the system bus is available.
+	// Omit the early hostnamectl trigger. Set the kernel hostname once via
+	// argv (no shell), and persist it in /etc/hostname for future boots.
+	hostConfig := ""
+	if user == "fedora" {
+		meta = fmt.Sprintf("instance-id: %q\n", id)
+		hostConfig = fmt.Sprintf("preserve_hostname: true\nbootcmd:\n  - [cloud-init-per, instance, meadowvm-hostname, /usr/bin/hostname, %q]\n", hostname)
+		extraFiles = fmt.Sprintf("  - path: /etc/hostname\n    permissions: '0644'\n    content: |\n      %s\n", hostname)
+	}
+	data := fmt.Sprintf("#cloud-config\n"+hostConfig+
 		"users:\n"+
 		"  - name: %q\n"+
 		"%s"+

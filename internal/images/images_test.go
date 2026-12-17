@@ -114,7 +114,7 @@ func TestRejectedDownloads(t *testing.T) {
 func TestCatalog(t *testing.T) {
 	for _, arch := range []string{"arm64", "amd64"} {
 		imgs := catalog(arch)
-		if len(imgs) != 2 || imgs[0].ID != "alpine-3.25.1" || imgs[1].ID != "debian-13-20260712-2537" || imgs[1].Arch != arch || imgs[1].User != "debian" || len(imgs[1].SHA256) != 64 || imgs[1].Size == 0 || !strings.HasPrefix(imgs[1].URL, "https://cloud.debian.org/") {
+		if len(imgs) < 8 || imgs[0].ID != "alpine-3.25.1" || imgs[1].ID != "debian-13-20260712-2537" || imgs[1].Arch != arch || imgs[1].User != "debian" || len(imgs[1].SHA256) != 64 || imgs[1].Size == 0 || !strings.HasPrefix(imgs[1].URL, "https://cloud.debian.org/") {
 			t.Fatalf("invalid catalog: %+v", imgs)
 		}
 		if imgs[0].Arch != arch || len(imgs[0].SHA256) != 64 || imgs[0].Size == 0 || !strings.HasPrefix(imgs[0].URL, "https://dl-cdn.alpinelinux.org/") {
@@ -231,6 +231,57 @@ func TestDebianConfig(t *testing.T) {
 	for _, field := range []string{"doas", "wheel", "lock_passwd: false"} {
 		if bytes.Contains(payload, []byte(field)) {
 			t.Fatalf("Alpine-specific field %s in Debian seed", field)
+		}
+	}
+}
+
+func TestCatalogSeedProfiles(t *testing.T) {
+	key := "ssh-ed25519 " + base64.StdEncoding.EncodeToString(append([]byte("\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20"), bytes.Repeat([]byte{9}, 32)...))
+	for _, arch := range []string{"arm64", "amd64"} {
+		identities := map[string]bool{}
+		for _, img := range catalog(arch) {
+			if identities[img.ID] || img.Arch != arch || img.MinDiskGiB < 2 || img.MinMemoryMiB < 512 || !strings.HasPrefix(img.Source, "https://") || !strings.HasPrefix(img.URL, "https://") || img.Published == "" || img.Size <= 0 || len(img.SHA256) != 64 || strings.Contains(img.URL, "latest") {
+				t.Fatalf("invalid or floating catalog pin: %+v", img)
+			}
+			identities[img.ID] = true
+			if img.Support != "tested" && img.Support != "preview" && img.Support != "legacy" {
+				t.Fatal(img.Support)
+			}
+			seed := filepath.Join(t.TempDir(), "seed.iso")
+			if err := Seed(seed, "v-0123", "guest", img.User, key); err != nil {
+				t.Fatal(err)
+			}
+			b, err := os.ReadFile(seed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, field := range []string{`name: "` + img.User + `"`, key, "AuthenticationMethods publickey", "PermitRootLogin no", "PasswordAuthentication no", "KbdInteractiveAuthentication no", "package_update: false"} {
+				if !bytes.Contains(b, []byte(field)) {
+					t.Fatalf("%s missing %s", img.ID, field)
+				}
+			}
+			if img.User == "fedora" {
+				for _, item := range []string{"preserve_hostname: true", "cloud-init-per, instance, meadowvm-hostname", "path: /etc/hostname", "/usr/bin/hostname, \"guest\""} {
+					if !bytes.Contains(b, []byte(item)) {
+						t.Fatalf("Fedora hostname setup missing %q", item)
+					}
+				}
+				if bytes.Contains(b, []byte("local-hostname:")) {
+					t.Fatal("Fedora cannot use the early D-Bus based hostname setter")
+				}
+			} else if !bytes.Contains(b, []byte("local-hostname: \"guest\"")) || bytes.Contains(b, []byte("meadowvm-hostname")) {
+				t.Fatalf("Fedora-specific hostname logic leaked into %s", img.ID)
+			}
+			if img.User != "alpine" && bytes.Contains(b, []byte("doas")) {
+				t.Fatal("non-Alpine seed leaked Alpine-specific files")
+			}
+			group := "wheel"
+			if img.User == "ubuntu" || img.User == "debian" {
+				group = "sudo"
+			}
+			if !bytes.Contains(b, []byte("groups: ["+group+"]")) {
+				t.Fatalf("%s wrong group", img.ID)
+			}
 		}
 	}
 }

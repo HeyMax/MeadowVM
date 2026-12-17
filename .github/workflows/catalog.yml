@@ -1,0 +1,46 @@
+name: Check official image catalog
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '27 4 * * 2'
+  push:
+    paths:
+      - internal/images/catalog.json
+      - scripts/check-catalog.py
+      - .github/workflows/catalog.yml
+  pull_request:
+    paths:
+      - internal/images/catalog.json
+      - scripts/check-catalog.py
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Validate metadata without network access
+        run: python3 scripts/check-catalog.py --offline
+      - name: Compare upstream checksums, image headers and release indexes
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -o pipefail
+          python3 scripts/check-catalog.py 2>&1 | tee "$RUNNER_TEMP/catalog-report"
+      - name: Summarize changes for human review
+        if: always() && github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          if [[ -f "$RUNNER_TEMP/catalog-report" ]]; then
+            {
+              echo '### Image catalog audit'
+              echo 'No pins or guest disks were modified.'
+              grep -E '^(UPDATE|FAIL|checked=)' "$RUNNER_TEMP/catalog-report" | sed 's/^/    /' || true
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi

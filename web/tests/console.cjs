@@ -14,6 +14,14 @@ function fixture() {
   const image = {
     id: 'alpine-3.25.1',
     name: 'Alpine Linux 3.25.1',
+    family: 'Alpine',
+    support: 'tested',
+    source: 'https://alpinelinux.org/',
+    published: '2026-12-15',
+    references: 0,
+    cachedBytes: 0,
+    minMemoryMiB: 512,
+    minDiskGiB: 2,
     arch: 'arm64',
     status: 'missing',
     size: 64 * 1024 * 1024,
@@ -47,7 +55,7 @@ function fixture() {
     if (!url.startsWith('/api/')) {
       const name = url === '/' ? 'index.html' : url.slice(1);
       if (name === 'viewer.js') return route.fulfill({ path: path.join(__dirname, 'fake-desktop.js') });
-      assert.ok(['index.html', 'app.js', 'style.css', 'mark.svg'].includes(name));
+      assert.ok(['index.html', 'app.js', 'style.css', 'mark.svg', 'meadow.js', 'meadow.css'].includes(name));
       return route.fulfill({
         path: path.join(root, name),
         headers: {
@@ -65,6 +73,10 @@ function fixture() {
     assert.equal(req.headers().authorization, 'Bearer test-access');
     if (flags.expire) return route.fulfill({ status: 401, json: { error: 'test: expired' } });
     if (method === 'GET') {
+      if (url === '/api/macos') {
+        if (flags.native) return route.fulfill({ json: { available: true, installed: false, running: false } });
+        return route.fulfill({ json: { available: false, reason: '仅支持预装原生组件的 Apple 芯片 Mac。' } });
+      }
       if (url === '/api/state') {
         if (flags.delayInventory > 0) {
           flags.delayInventory--;
@@ -81,6 +93,15 @@ function fixture() {
       assert.fail('Unexpected GET ' + url);
     }
     assert.equal(req.headers()['x-meadowvm-csrf'], state.csrf);
+    if (url === '/api/images/test-os/import') {
+      assert.equal(req.headers()['content-type'], 'application/octet-stream');
+      writes.push('POST ' + url);
+      const img = state.images.find((i) => i.id === 'test-os');
+      img.cachedBytes = 65536;
+      img.status = 'ready';
+      img.verifiedAt = now;
+      return route.fulfill({ json: { ok: true } });
+    }
     if (url === '/api/instances/v-1/payload' && method === 'POST') {
       assert.equal(req.headers()['content-type'], 'application/octet-stream');
       const vm = state.instances[0];
@@ -111,6 +132,23 @@ function fixture() {
     const key = method + ' ' + url, v = state.instances[0], disk = state.volumes[0];
     writes.push(key);
     switch (key) {
+      case 'POST /api/macos/open':
+        assert.ok(flags.native);
+        break;
+      case 'POST /api/secure-boot':
+        host.secureBootPreparing = true;
+        host.secureBootError = '';
+        break;
+      case 'POST /api/images/test-os/verify':
+        state.images.find((i) => i.id === 'test-os').status = 'verifying';
+        break;
+      case 'DELETE /api/images/test-os': {
+        const image = state.images.find((i) => i.id === 'test-os');
+        assert.equal(image.references, 0);
+        image.cachedBytes = 0;
+        image.status = 'missing';
+        break;
+      }
       case 'POST /api/instances/v-1/setup':
         assert.equal(v.setup, 'error');
         assert.equal(v.status, 'running');
@@ -671,12 +709,30 @@ async function test(browser) {
     await submit();
     await get('.media-row').waitFor();
     await shot('library');
+    state.host.os = 'darwin';
+    state.host.windowsAccelerator = 'tcg';
     state.host.windowsProblem = '缺少 swtpm';
     await sync();
     await page.getByText(/缺少 swtpm/).waitFor();
     assert.ok(await get('.media-row [data-action=create]').isDisabled());
     await shot('windows-disabled');
     state.host.windowsProblem = '';
+    state.host.secureBootProblem = '缺少安全启动固件';
+    await sync();
+    await get('[data-action=secure-boot]').waitFor();
+    assert.ok(await get('.media-row [data-action=create]').isDisabled());
+    await action('secure-boot');
+    await page.getByText('正在下载并校验固件…', { exact: true }).waitFor();
+    assert.ok(await get('[data-action=secure-boot]').isDisabled());
+    state.host.secureBootPreparing = false;
+    state.host.secureBootError = '模拟校验失败';
+    await sync();
+    await get('.secure-error').waitFor();
+    await shot('secure-error');
+    await action('secure-boot');
+    await page.getByText('正在下载并校验固件…', { exact: true }).waitFor();
+    state.host.secureBootProblem = '';
+    state.host.secureBootPreparing = false;
     await sync();
     await get('.media-row [data-action=create]:enabled').waitFor();
     await click('.media-row [data-action=create]');
@@ -685,6 +741,7 @@ async function test(browser) {
     assert.equal(await get('[name=memoryMiB]').getAttribute('min'), '4096');
     assert.equal(await get('[name=cpus]').getAttribute('min'), '2');
     assert.equal(await get('[name=diskGiB]').getAttribute('min'), '64');
+    assert.match(await get('dialog').innerText(), /兼容模式.*软件模拟/);
     await shot('install-windows');
     await submit();
     await get('.windows-boot').waitFor();
@@ -717,6 +774,17 @@ async function test(browser) {
     await get('[data-action=eject]').waitFor();
     assert.equal(await page.evaluate(() => globalThis.viewerStats.disconnects), 2);
     assert.ok(await get('[data-action=eject]').isDisabled());
+    await page.getByText(/旧配置不支持安全启动/).waitFor();
+    const oldWrites = writes.length;
+    await page.getByRole('button', { name: '使用原安装盘新建安全虚拟机' }).click();
+    assert.equal(await get('#image-select').inputValue(), state.instances[0].imageId);
+    assert.notEqual(await get('dialog [name=name]').inputValue(), state.instances[0].name);
+    assert.equal(await get('dialog [name=diskGiB]').getAttribute('min'), '64');
+    await page.keyboard.press('Escape');
+    assert.equal(writes.length, oldWrites);
+    state.instances[0].secureBoot = true;
+    await sync();
+    await page.getByText('已配置安全启动固件', { exact: true }).waitFor();
     assert.equal(await page.locator('[data-action=backup]').count(), 0);
     await guarded('stop', /关机/);
     await guarded('eject', /无法.*重新挂载/);
@@ -791,6 +859,94 @@ async function test(browser) {
     assert.equal(page.url(), origin + '/');
     assert.equal(await page.locator('.desktop-panel').count(), 0);
     state.instances = [];
+    flags.native = true;
+    state.host.os = 'darwin';
+    state.host.arch = 'arm64';
+    state.images.push({
+      ...state.images[0],
+      family: 'ubuntu',
+      id: 'ubuntu-26.04-test',
+      status: 'missing',
+      cachedBytes: 0,
+      name: 'Ubuntu 26.04 LTS',
+      minMemoryMiB: 1024,
+      minDiskGiB: 4,
+    }, {
+      ...state.images[0],
+      family: 'Demo',
+      name: 'Demo 12',
+      id: 'test-os',
+      status: 'missing',
+      size: 65536,
+      support: 'preview',
+      minMemoryMiB: 2048,
+      minDiskGiB: 16,
+      source: 'https://example.invalid/releases',
+    }, {
+      ...state.images[0],
+      family: 'Demo',
+      name: 'Demo 11',
+      id: 'old-os',
+      status: 'ready',
+      deprecated: true,
+      references: 2,
+      cachedBytes: 4096,
+      support: 'legacy',
+      source: 'javascript:alert(1)',
+    });
+    await sync();
+    await nav('images');
+    await action('refresh');
+    await get('#os-macos [data-action=open-mac]').waitFor();
+    await action('open-mac');
+    await get('#nav-create:enabled').waitFor();
+    assert.equal(await page.locator('.catalog-row [href^=javascript]').count(), 0);
+    await click('[data-action=create][data-id="ubuntu-26.04-test"]');
+    assert.match(await get('dialog').innerText(), /等待网络就绪/);
+    assert.equal(await get('[name=diskGiB]').inputValue(), '8');
+    await page.keyboard.press('Escape');
+    await get('#query').fill('demo');
+    assert.equal(await page.locator('.catalog-row').count(), 2);
+    await click('.catalog-row:has-text("Demo 11") summary');
+    assert.ok(await get('[data-action=delete-image][data-id=old-os]').isDisabled());
+    assert.equal(await page.locator('[data-action=create][data-id=old-os]').count(), 0);
+    await click('[data-action=create][data-id=test-os]');
+    assert.equal(await get('[name=memoryMiB]').getAttribute('min'), '2048');
+    assert.equal(await get('[name=diskGiB]').inputValue(), '16');
+    await page.keyboard.press('Escape');
+    await click('.catalog-row:has-text("Demo 12") summary');
+    await page.evaluate(() => scrollTo(0, 0));
+    await shot('catalog-details');
+    const picker = page.locator('.catalog-row:has-text("Demo 12") input[type=file]');
+    await picker.setInputFiles({
+      name: 'bad.qcow2',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.alloc(10),
+    });
+    assert.equal(await page.locator('dialog[open]').count(), 0);
+    await picker.setInputFiles({
+      name: 'test.qcow2',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.alloc(65536),
+    });
+    await submit();
+    await get('[data-action=verify-image][data-id=test-os]:enabled').waitFor();
+    await click('[data-action=verify-image][data-id=test-os]');
+    await page.getByText('校验中', { exact: true }).waitFor();
+    state.images.find((item) => item.id === 'test-os').status = 'ready';
+    await sync();
+    await get('[data-id=test-os][data-action=delete-image]:enabled').waitFor();
+    await click('[data-id=test-os][data-action=delete-image]');
+    await page.keyboard.press('Escape');
+    assert.equal(state.images.find((item) => item.id === 'test-os').status, 'ready');
+    await click('[data-id=test-os][data-action=delete-image]');
+    await submit();
+    await get('[data-action=download][data-id=test-os]').waitFor();
+    await page.setViewportSize({ width: 375, height: 780 });
+    await page.evaluate(() => scrollTo(0, 0));
+    await shot('catalog-mobile');
+    await page.setViewportSize({ width: 1220, height: 775 });
+    await nav('home');
     state.host.problem = '环境测试，未安装 qemu-img';
     await sync();
     await get('.note').waitFor();
@@ -805,7 +961,7 @@ async function test(browser) {
     await get('.login').waitFor();
     await shot('login');
     assert.equal(await page.evaluate(() => sessionStorage.getItem('meadowvm.session')), null);
-    assert.equal(writes.filter((w) => w.startsWith('DELETE ')).length, 10);
+    assert.equal(writes.filter((w) => w.startsWith('DELETE ')).length, 11);
     console.log(
       'PASS',
       writes.length,

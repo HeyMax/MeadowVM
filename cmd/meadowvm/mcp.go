@@ -120,9 +120,9 @@ func (s aiScope) call(name string, args json.RawMessage) (object, error) {
 		}
 		images := []object{}
 		for _, im := range state.Images {
-			images = append(images, object{"id": im.ID, "arch": im.Arch, "name": im.Name, "status": im.Status, "minDiskGiB": im.MinDiskGiB})
+			images = append(images, object{"id": im.ID, "arch": im.Arch, "name": im.Name, "status": im.Status, "minDiskGiB": im.MinDiskGiB, "minMemoryMiB": im.MinMemoryMiB, "family": im.Family, "support": im.Support, "deprecated": im.Deprecated, "references": im.References, "cachedBytes": im.CachedBytes, "verifiedAt": im.VerifiedAt})
 		}
-		return textBlock(object{"arch": state.Host.Arch, "accelerator": state.Host.Accelerator, "cpus": state.Host.CPUs, "memoryMiB": state.Host.MemoryMiB, "freeDiskGiB": state.Host.FreeDiskGiB, "instances": list, "images": images, "media": media, "desktopGrant": s.screen}), nil
+		return textBlock(object{"arch": state.Host.Arch, "accelerator": state.Host.Accelerator, "windowsPrerequisitesReady": state.Host.WindowsProblem == "" && state.Host.SecureBootProblem == "" && !state.Host.SecureBootPreparing, "cpus": state.Host.CPUs, "memoryMiB": state.Host.MemoryMiB, "freeDiskGiB": state.Host.FreeDiskGiB, "instances": list, "images": images, "media": media, "desktopGrant": s.screen}), nil
 	case "environment_create":
 		var req cloud.Request
 		if e = strictArgs(args, &req); e != nil {

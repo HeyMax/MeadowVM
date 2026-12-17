@@ -42,12 +42,13 @@ func TestWindowsPEBoot(t *testing.T) {
 		t.Fatal("Microsoft ISO checksum mismatch")
 	}
 	t.Logf("verified %d bytes sha256=%s", size, digest)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
 	defer cancel()
 	s := testSpec(t)
 	s.CPUs = 2
 	s.MemoryMiB = 4096
 	s.DiskGiB = 64
+	s.SecureBoot = os.Getenv("MEADOWVM_WINDOWS_SECURE") == "1"
 	s.Windows = true
 	s.Desktop = true
 	s.ISO = path
@@ -103,7 +104,7 @@ func TestWindowsPEBoot(t *testing.T) {
 	t.Log("manual review required:", out)
 	start := time.Now()
 	tabSent := false
-	for _, sec := range []int{2, 4, 7, 12, 20, 30, 40, 50, 60, 70, 80, 90, 100, 115, 130} {
+	for _, sec := range []int{2, 4, 7, 12, 20, 30, 40, 50, 60, 70, 80, 90, 100, 115, 130, 150, 180, 210, 240, 270, 300} {
 		time.Sleep(time.Until(start.Add(time.Duration(sec) * time.Second)))
 		data, err := Screenshot(ctx, s)
 		if err != nil {
@@ -117,6 +118,12 @@ func TestWindowsPEBoot(t *testing.T) {
 			// One printable key at the firmware boot-from-media countdown.
 			// No Enter, mouse click, installation or EULA action.
 			readDesktop(t, addr, "x")
+		}
+		if s.SecureBoot && os.Getenv("MEADOWVM_WINPE_INSPECT") == "1" && sec >= 30 {
+			if _, err := os.Stat(filepath.Join(out, "inspect")); err == nil {
+				inspectGuestSecure(t, ctx, s, out)
+				return
+			}
 		}
 		// Only the operator who has reviewed the current frame may opt in
 		// to a single focus movement on the initial language screen.

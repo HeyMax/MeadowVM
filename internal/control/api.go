@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"meadowvm/internal/cloud"
+	"meadowvm/internal/meadow"
 	"meadowvm/internal/vm"
 	"meadowvm/web"
 	"mime"
@@ -19,6 +20,8 @@ import (
 )
 
 type API struct {
+	mac               macGuest
+	assistant         *meadow.Assistant
 	desktops          map[string]desktopGrant
 	Host, Key         string
 	Cloud             *cloud.Manager
@@ -28,7 +31,7 @@ type API struct {
 }
 
 func New(c *cloud.Manager, host, key string) *API {
-	return &API{desktops: map[string]desktopGrant{}, Host: host, Cloud: c, Key: key, csrf: cloud.Token(24), tickets: map[string]time.Time{}, sessions: map[string]time.Time{}}
+	return &API{assistant: meadow.New(c), desktops: map[string]desktopGrant{}, Host: host, Cloud: c, Key: key, csrf: cloud.Token(24), tickets: map[string]time.Time{}, sessions: map[string]time.Time{}}
 }
 func (a *API) issue(store map[string]time.Time, d time.Duration) string {
 	now := time.Now()
@@ -115,7 +118,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p = "/index.html"
 		}
 		switch p {
-		case "/index.html", "/style.css", "/app.js", "/viewer.js", "/mark.svg":
+		case "/index.html", "/style.css", "/app.js", "/viewer.js", "/mark.svg", "/meadow.css", "/meadow.js":
 		default:
 			http.NotFound(w, r)
 			return
@@ -127,6 +130,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		h.Set("Content-Type", mime.TypeByExtension(p[strings.LastIndex(p, "."):]))
 		_, _ = w.Write(b)
+		return
+	}
+	if r.Method == "POST" && strings.HasPrefix(p, "/api/images/") && strings.HasSuffix(p, "/import") {
+		a.importImage(w, r)
 		return
 	}
 	if r.Method == "POST" && strings.HasPrefix(p, "/api/instances/") && strings.HasSuffix(p, "/payload") {
@@ -200,6 +207,26 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case p == "/api/secure-boot" && r.Method == "POST":
+		if e := a.Cloud.PrepareSecureBoot(); e != nil {
+			fail(w, 409, e.Error())
+			return
+		}
+		send(w, 202, map[string]bool{"ok": true})
+		return
+	case p == "/api/meadow" || strings.HasPrefix(p, "/api/meadow/"):
+		a.conversation(w, r, ownerKey(bearer))
+		return
+	case r.Method == "GET" && p == "/api/macos":
+		send(w, 200, a.mac.status())
+		return
+	case r.Method == "POST" && p == "/api/macos/open":
+		if e := a.mac.open(); e != nil {
+			fail(w, 409, e.Error())
+			return
+		}
+		send(w, 200, map[string]bool{"ok": true})
+		return
 	case r.Method == "GET" && p == "/api/events":
 		values, e := a.Cloud.Events()
 		if e != nil {
@@ -239,6 +266,12 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	err := cloud.ErrMissing
 	if parts[0] == "media" && len(parts) == 2 && r.Method == "DELETE" {
 		err = a.Cloud.DeleteMedia(id)
+	}
+	if parts[0] == "images" && len(parts) == 2 && r.Method == "DELETE" {
+		err = a.Cloud.RemoveImage(id)
+	}
+	if parts[0] == "images" && len(parts) == 3 && parts[2] == "verify" && r.Method == "POST" {
+		err = a.Cloud.Verify(id)
 	}
 	if parts[0] == "images" && len(parts) == 3 && parts[2] == "download" && r.Method == "POST" {
 		err = a.Cloud.Download(id)

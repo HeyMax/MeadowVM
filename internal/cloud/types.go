@@ -22,30 +22,44 @@ import (
 	"meadowvm/internal/vm"
 )
 
-const Version = "0.2.0-preview"
+const Version = "0.3.0-preview"
 
 type Host struct {
-	WindowsProblem string `json:"windowsProblem"`
-	Name           string `json:"name"`
-	OS             string `json:"os"`
-	Arch           string `json:"arch"`
-	CPUs           int    `json:"cpus"`
-	MemoryMiB      int    `json:"memoryMiB"`
-	FreeDiskGiB    int    `json:"freeDiskGiB"`
-	Accelerator    string `json:"accelerator"`
-	Problem        string `json:"problem"`
-	Version        string `json:"version"`
+	WindowsAccelerator  string `json:"windowsAccelerator"`
+	SecureBootProblem   string `json:"secureBootProblem"`
+	SecureBootPreparing bool   `json:"secureBootPreparing"`
+	SecureBootError     string `json:"secureBootError"`
+	WindowsProblem      string `json:"windowsProblem"`
+	Name                string `json:"name"`
+	OS                  string `json:"os"`
+	Arch                string `json:"arch"`
+	CPUs                int    `json:"cpus"`
+	MemoryMiB           int    `json:"memoryMiB"`
+	FreeDiskGiB         int    `json:"freeDiskGiB"`
+	Accelerator         string `json:"accelerator"`
+	Problem             string `json:"problem"`
+	Version             string `json:"version"`
 }
 type Image struct {
-	MinDiskGiB int    `json:"minDiskGiB"`
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Arch       string `json:"arch"`
-	Size       int64  `json:"size"`
-	Downloaded int64  `json:"downloaded"`
-	Status     string `json:"status"`
-	Error      string `json:"error"`
-	User       string `json:"user"`
+	Family       string     `json:"family"`
+	Support      string     `json:"support"`
+	Source       string     `json:"source"`
+	Published    string     `json:"published"`
+	Deprecated   bool       `json:"deprecated"`
+	MinMemoryMiB int        `json:"minMemoryMiB"`
+	References   int        `json:"references"`
+	Cached       bool       `json:"cached"`
+	CachedBytes  int64      `json:"cachedBytes"`
+	VerifiedAt   *time.Time `json:"verifiedAt,omitempty"`
+	MinDiskGiB   int        `json:"minDiskGiB"`
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Arch         string     `json:"arch"`
+	Size         int64      `json:"size"`
+	Downloaded   int64      `json:"downloaded"`
+	Status       string     `json:"status"`
+	Error        string     `json:"error"`
+	User         string     `json:"user"`
 }
 type Request struct {
 	Workstation bool   `json:"workstation"`
@@ -62,6 +76,7 @@ type Snapshot struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 type Instance struct {
+	SecureBoot    bool   `json:"secureBoot"`
 	Setup         string `json:"setup,omitempty"`
 	SetupMessage  string `json:"setupMessage,omitempty"`
 	PayloadBytes  int64  `json:"payloadBytes"`
@@ -200,6 +215,10 @@ func Inspect(dir string) Host {
 	}
 	accel, err := vm.Check()
 	h.Accelerator = accel
+	h.WindowsAccelerator = accel
+	if e := vm.CheckSecureBoot(); e != nil {
+		h.SecureBootProblem = e.Error()
+	}
 	if err != nil {
 		h.Problem = err.Error()
 	} else if _, err = exec.LookPath("ssh"); err != nil {
@@ -216,7 +235,7 @@ func (m *Manager) vmDir(id string) string { return filepath.Join(m.dir, "vms", i
 func (m *Manager) imageDir() string       { return filepath.Join(m.dir, "images") }
 func (m *Manager) spec(v Instance) vm.Spec {
 	dir := m.vmDir(v.ID)
-	spec := vm.Spec{Desktop: v.Desktop, Windows: v.Windows, Network: v.Network, Ports: v.Ports, Volumes: v.disks, ID: v.ID, Dir: dir, Base: images.Path(m.imageDir(), m.catalog[v.ImageID]), Seed: filepath.Join(dir, "seed.iso"), CPUs: v.CPUs, MemoryMiB: v.MemoryMiB, DiskGiB: v.DiskGiB, SSHPort: v.SSHPort}
+	spec := vm.Spec{SecureBoot: v.SecureBoot, Desktop: v.Desktop, Windows: v.Windows, Network: v.Network, Ports: v.Ports, Volumes: v.disks, ID: v.ID, Dir: dir, Base: images.Path(m.imageDir(), m.catalog[v.ImageID]), Seed: filepath.Join(dir, "seed.iso"), CPUs: v.CPUs, MemoryMiB: v.MemoryMiB, DiskGiB: v.DiskGiB, SSHPort: v.SSHPort}
 	if v.ISO {
 		spec.Seed = ""
 		spec.Base = ""
@@ -249,8 +268,10 @@ func (m *Manager) audit(action, id, result string) {
 	_ = json.NewEncoder(f).Encode(map[string]any{"time": time.Now().UTC(), "action": action, "id": id, "result": result})
 }
 func minimumSize(id string) int {
-	if strings.HasPrefix(id, "debian-") {
-		return 3
+	for _, img := range images.Catalog() {
+		if img.ID == id && img.MinDiskGiB >= 2 {
+			return img.MinDiskGiB
+		}
 	}
 	return 2
 }
@@ -263,6 +284,9 @@ func (m *Manager) validate(req Request) error {
 	}
 	if _, ok := m.catalog[req.ImageID]; !ok && !mediaID.MatchString(req.ImageID) {
 		return errors.New("镜像不在本机架构的可信目录内")
+	}
+	if im, ok := m.catalog[req.ImageID]; ok && req.MemoryMiB < im.MinMemoryMiB {
+		return fmt.Errorf("该镜像至少需要 %d MiB 内存", im.MinMemoryMiB)
 	}
 	if req.DiskGiB < minimumSize(req.ImageID) {
 		return fmt.Errorf("该镜像最小系统盘为 %d GiB", minimumSize(req.ImageID))

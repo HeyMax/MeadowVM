@@ -1,0 +1,669 @@
+/* Chat shares the current appearance and uses a separate scroll position. */
+:root {
+  --meadow-width: clamp(376px,31vw,468px);
+  --meadow-chip: #e7f5ed;
+  --meadow-tint: #f4faf6;
+  --meadow-border: #c9e5d5;
+  --meadow-ink: #175e45;
+}
+:root[data-appearance="dark"] {
+  --meadow-chip: #263f34;
+  --meadow-tint: #232f29;
+  --meadow-border: #385745;
+  --meadow-ink: #a3e0c3;
+}
+#ask-meadow,
+.meadow-brand,
+.meadow-head,
+.meadow-actions,
+.meadow-controls,
+.meadow-author,
+.meadow-wait,
+.meadow-plan-label,
+.meadow-links,
+.meadow-job-header,
+.meadow-plan-actions,
+#meadow-context,
+.meadow-suggestion {
+  display: flex;
+  align-items: center;
+}
+#ask-meadow {
+  position: relative;
+  flex: none;
+  gap: 7px;
+  min-height: 35px;
+  border-radius: 11px;
+  padding: 0 13px;
+  font-size: 13px;
+  white-space: nowrap;
+  line-height: 1.2;
+  font-weight: 600;
+  color: var(--meadow-ink);
+  background: var(--meadow-chip);
+  border: 1px solid var(--meadow-border);
+}
+#ask-meadow:not(:disabled):hover,
+#ask-meadow[aria-expanded=true] {
+  background: var(--meadow-ink);
+  color: var(--paper);
+}
+#ask-meadow > .icon {
+  width: 18px;
+  height: 18px;
+  stroke-width: 1.9;
+}
+#ask-meadow.in-progress:after {
+  content: "";
+  position: absolute;
+  right: -3px;
+  top: -3px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--success);
+  border: 2px solid var(--bg);
+}
+#meadow {
+  position: fixed;
+  z-index: 4;
+  inset: 0 0 0 auto;
+  background: var(--bg);
+  width: var(--meadow-width);
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  isolation: isolate;
+  border-left: 1px solid var(--line);
+  animation: meadow-in .17s ease-out;
+}
+@keyframes meadow-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+}
+.meadow-head {
+  height: 70px;
+  flex-shrink: 0;
+  padding: 0 16px 0 21px;
+  gap: 8px;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--line);
+}
+.meadow-brand {
+  font-size: 17px;
+  letter-spacing: -.04em;
+  font-weight: 650;
+  gap: 8px;
+}
+.meadow-brand .icon {
+  color: var(--accent);
+  width: 23px;
+  height: 23px;
+}
+.meadow-actions {
+  gap: 4px;
+}
+#meadow-jobs {
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: 8px;
+  padding: 6px 9px;
+}
+#meadow-jobs:hover,
+#meadow-jobs[aria-pressed=true] {
+  background: var(--soft);
+  color: var(--text);
+}
+#meadow-offline {
+  background: var(--notice);
+  padding: 10px 20px;
+  color: var(--warn);
+  font-size: 13px;
+}
+#meadow-feed,
+#meadow-job-list {
+  flex: 1;
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  min-height: 0;
+  padding: 18px 20px 15px;
+  overflow-wrap: anywhere;
+}
+#meadow p {
+  margin: 0;
+  line-height: 1.68;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.meadow-welcome {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: 100%;
+  max-width: 415px;
+  margin: 0 auto;
+  padding: 20px 6px;
+}
+.meadow-sprout {
+  width: 47px;
+  height: 47px;
+  display: grid;
+  place-items: center;
+  border-radius: 15px;
+  color: var(--accent);
+  background: var(--meadow-chip);
+  margin-bottom: 19px;
+}
+.meadow-sprout .icon {
+  width: 29px;
+  height: 29px;
+}
+.meadow-welcome h2 {
+  font-size: 22px;
+  letter-spacing: -.035em;
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.meadow-welcome p {
+  font-size: 13px;
+  color: var(--muted);
+}
+.meadow-examples {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  margin-top: 25px;
+}
+.meadow-suggestion {
+  min-width: 0;
+  color: var(--text);
+  border: 1px solid var(--line);
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: left;
+  border-radius: 12px;
+  padding: 11px 13px;
+  gap: 9px;
+  justify-content: space-between;
+  overflow-wrap: anywhere;
+}
+.meadow-suggestion:hover {
+  background: var(--soft);
+  border-color: var(--strong);
+}
+.meadow-suggestion > .icon {
+  width: 16px;
+  height: 16px;
+  color: var(--muted);
+  opacity: .75;
+}
+.meadow-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.meadow-suggestions .meadow-suggestion {
+  font-size: 12px;
+  border-radius: 16px;
+  padding: 5px 10px;
+}
+.meadow-user {
+  margin: 6px 0 21px auto;
+  max-width: 89%;
+  width: fit-content;
+  padding: 10px 15px;
+  border-radius: 19px 19px 5px 19px;
+  background: var(--hover);
+  font-size: 14px;
+}
+.meadow-target {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 3px;
+}
+.meadow-target .icon {
+  height: 14px;
+  width: 14px;
+}
+.meadow-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 24px;
+  align-items: flex-start;
+}
+.meadow-turn:last-child {
+  margin-bottom: 8px;
+}
+.meadow-turn > * {
+  min-width: 0;
+  max-width: 100%;
+}
+.meadow-author {
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13px;
+}
+.meadow-author .icon {
+  color: var(--accent);
+  width: 18px;
+  height: 18px;
+}
+.meadow-turn .text-link {
+  font-size: 13px;
+}
+.meadow-links {
+  gap: 7px 14px;
+  flex-wrap: wrap;
+}
+.meadow-links:empty {
+  display: none;
+}
+.meadow-links .text-link {
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.meadow-links .icon {
+  height: 15px;
+  width: 15px;
+}
+.meadow-wait {
+  gap: 10px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.meadow-pulse {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: meadow-breathe 1.6s ease-in-out infinite;
+}
+@keyframes meadow-breathe {
+  50% {
+    transform: scale(.66);
+    opacity: .34;
+  }
+}
+.meadow-plan,
+.meadow-job {
+  width: 100%;
+  display: grid;
+  gap: 11px;
+  padding: 16px;
+  background: var(--meadow-tint);
+  border: 1px solid var(--meadow-border);
+  border-radius: 15px;
+  overflow-wrap: anywhere;
+}
+.meadow-plan-label {
+  gap: 6px;
+  color: var(--meadow-ink);
+  font-size: 12px;
+}
+.meadow-plan-label .icon {
+  height: 16px;
+  width: 16px;
+}
+.meadow-deadline {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.meadow-plan ul {
+  margin: 0;
+  padding-left: 17px;
+  font-size: 13px;
+  line-height: 1.65;
+}
+.meadow-plan li + li {
+  margin-top: 4px;
+}
+.meadow-plan-actions {
+  gap: 9px;
+  justify-content: flex-end;
+  border-top: 1px solid var(--meadow-border);
+  padding-top: 11px;
+  font-size: 13px;
+}
+.meadow-plan-actions button {
+  white-space: normal;
+  padding: 7px 14px;
+  overflow-wrap: anywhere;
+  max-width: 80%;
+}
+.meadow-plan-actions .primary {
+  background: var(--meadow-ink);
+  color: var(--paper);
+  border-color: var(--meadow-ink);
+}
+.meadow-plan.inactive,
+.meadow-job {
+  background: var(--soft);
+  border-color: var(--line);
+}
+.meadow-plan.inactive .meadow-plan-label,
+.meadow-plan.inactive {
+  color: var(--muted);
+}
+.meadow-plan.inactive .meadow-plan-actions {
+  justify-content: flex-start;
+  border-color: var(--line);
+}
+.meadow-job-header {
+  gap: 10px;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.meadow-job-header strong {
+  min-width: 0;
+  font-size: 13px;
+  max-height: 4.65em;
+  overflow: auto;
+}
+.meadow-job-header .status {
+  font-size: 12px;
+}
+.meadow-job p {
+  font-size: 13px;
+}
+.meadow-job + .meadow-job {
+  margin-top: 12px;
+}
+.meadow-failure,
+.meadow-job:has(.status.error) p {
+  color: var(--red);
+}
+#meadow-compose {
+  padding: 10px 16px calc(14px + env(safe-area-inset-bottom));
+  flex: none;
+}
+#meadow-form {
+  border: 1px solid var(--strong);
+  box-shadow: 0 3px 14px #101b1507,0 1px 3px #101b1507;
+  padding: 12px 12px 10px;
+  background: var(--paper);
+  border-radius: 19px;
+}
+#meadow-form:focus-within {
+  border-color: var(--faint);
+}
+#meadow-context {
+  gap: 6px;
+  background: var(--meadow-chip);
+  border-radius: 8px;
+  padding: 4px 8px;
+  color: var(--meadow-ink);
+  font-size: 12px;
+  max-width: 100%;
+  margin: 0 0 10px;
+}
+#meadow-context[aria-pressed=false] {
+  background: var(--soft);
+  color: var(--muted);
+}
+#meadow-context .icon {
+  width: 14px;
+  height: 14px;
+}
+#meadow-input {
+  font: inherit;
+  font-size: 14px;
+  line-height: 23px;
+  display: block;
+  padding: 0 3px;
+  margin: 0;
+  border: 0;
+  background: transparent;
+  resize: none;
+  outline: none;
+  width: 100%;
+  max-height: min(138px,25vh);
+  min-height: 42px;
+  color: var(--text);
+}
+#meadow-input::placeholder {
+  color: var(--faint);
+}
+.meadow-controls {
+  justify-content: space-between;
+  gap: 15px;
+  margin-top: 10px;
+}
+#meadow-provider {
+  border: 0;
+  width: auto;
+  max-width: calc(100% - 54px);
+  font-size: 12px;
+  padding: 6px 8px;
+  color: var(--muted);
+  background: var(--soft);
+  border-radius: 8px;
+}
+#meadow-send {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  background: var(--primary);
+  color: var(--inverse);
+}
+#meadow-send:disabled {
+  opacity: .29;
+}
+#meadow-consent {
+  border: 1px solid var(--line);
+  background: var(--soft);
+  border-radius: 12px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  font-size: 12px;
+}
+#meadow-disclosure {
+  color: var(--muted);
+}
+#meadow-consent label {
+  display: flex;
+  align-items: flex-start;
+  gap: 7px;
+  cursor: pointer;
+  font-weight: 500;
+  margin-top: 7px;
+}
+#meadow-consent input {
+  padding: 0;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  margin: 1px 0;
+  accent-color: var(--accent);
+}
+#meadow-note {
+  font-size: 12px;
+  margin-top: 9px!important;
+  text-align: center;
+  color: var(--muted);
+}
+@media (min-width:1120px) {
+  #shell.meadow-open {
+    margin-right: var(--meadow-width);
+  }
+  #shell.meadow-open #stage {
+    container: workspace / inline-size;
+  }
+  #shell.meadow-open main,
+  #shell.meadow-open #notice {
+    width: min(100% - 50px,1000px);
+  }
+  @container workspace (max-width:800px) {
+    .stats {
+      grid-template-columns: 1fr 1fr;
+      gap: 20px 0;
+    }
+    .stat {
+      padding-inline: 18px;
+    }
+    .stat:nth-child(2) {
+      border-right: 0;
+    }
+    .empty-page .stats {
+      max-width: 500px;
+    }
+    .empty-page .stat {
+      justify-content: start;
+      padding-left: 20%;
+    }
+    .instance {
+      grid-template-columns: minmax(0,1fr) auto;
+      gap: 8px;
+    }
+    .instance > .status {
+      grid-column: 2;
+      grid-row: 1;
+      justify-self: end;
+    }
+    .list-tools {
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .pairs {
+      grid-template-columns: 1fr;
+    }
+    .row {
+      padding: 15px 0;
+    }
+    .heading {
+      gap: 10px;
+    }
+    .volume-row,
+    .backup-row,
+    .image-row {
+      grid-template-columns: minmax(0,1fr) auto;
+    }
+    .volume-row .actions,
+    .backup-row .actions,
+    .image-row .actions {
+      grid-column: 1/-1;
+      justify-content: flex-start;
+    }
+    .image-row .actions:empty {
+      display: none;
+    }
+    .event-row {
+      grid-template-columns: 1fr auto;
+    }
+    .event-target {
+      grid-row: 2;
+    }
+    .hero .quick-actions .btn {
+      padding: 0 12px;
+      font-size: 13px;
+    }
+    .hero {
+      padding-top: 5px;
+      padding-bottom: 30px;
+    }
+    .hero .art {
+      width: 230px;
+    }
+    .desktop-toolbar {
+      flex-wrap: wrap;
+    }
+  }
+}
+@media (max-width:1119px) {
+  #meadow {
+    width: 100%;
+    inset: 0;
+    border: 0;
+  }
+  body:has(#meadow:not([hidden])) {
+    overflow: hidden;
+  }
+  #meadow-feed,
+  #meadow-compose,
+  #meadow-job-list {
+    width: min(100%,690px);
+    margin-inline: auto;
+  }
+  .meadow-head {
+    height: 58px;
+  }
+  .meadow-welcome {
+    max-width: 490px;
+  }
+}
+@media (max-width:620px) {
+  #connection {
+    display: none;
+  }
+  #ask-meadow {
+    min-height: 32px;
+    padding-inline: 9px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  #ask-meadow > .icon {
+    width: 16px;
+    height: 16px;
+  }
+  #meadow-input {
+    font-size: 16px;
+  }
+  #meadow-feed,
+  #meadow-job-list {
+    padding: 13px 16px;
+  }
+  .meadow-head {
+    padding-inline: 16px 12px;
+  }
+  #meadow-compose {
+    padding: 6px 12px calc(10px + env(safe-area-inset-bottom));
+  }
+  .meadow-suggestion {
+    padding: 10px 12px;
+  }
+  .meadow-welcome {
+    padding-top: 10px;
+    padding-bottom: 10px;
+  }
+}
+@media (max-width:430px) {
+  #parent {
+    display: none!important;
+  }
+}
+@media (max-height:610px) {
+  .meadow-welcome {
+    padding-top: 0;
+  }
+  .meadow-sprout {
+    display: none;
+  }
+  .meadow-examples {
+    margin-top: 12px;
+  }
+  #meadow-compose {
+    max-height: 50dvh;
+    overflow-y: auto;
+  }
+}
+@media (prefers-reduced-motion:reduce) {
+  #meadow,
+  .meadow-pulse {
+    animation: none;
+  }
+}

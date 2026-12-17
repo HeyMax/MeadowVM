@@ -25,6 +25,9 @@ cp "$base/../../LICENSE" "$base/../../SECURITY.md" "$out/Resources/"
 cp "$base/Info.plist" "$out/Info.plist"
 plutil -lint "$out/Info.plist" >/dev/null
 install -m 755 "$1" "$out/Resources/meadowvm"
+if [ "${MEADOWVM_NO_HELPERS:-0}" != 1 ]; then
+    "$base/helpers.sh" "$out/Resources"
+fi
 for arch in arm64 x86_64; do
     xcrun swiftc -swift-version 5 -Osize -target "$arch-apple-macos12.0" \
         -module-cache-path "$work/modules" "$base/LaunchCore.swift" "$base/Launcher.swift" -o "$work/MeadowVM-$arch"

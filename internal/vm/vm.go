@@ -18,6 +18,7 @@ import (
 )
 
 type Spec struct {
+	SecureBoot                        bool
 	Payload                           string
 	Desktop, Windows                  bool
 	ISO                               string
@@ -186,7 +187,13 @@ func (h host) args(s Spec, sock string) []string {
 		if s.Windows {
 			machine = "virt,gic-version=3"
 		}
-	} else if s.Windows {
+		// The pinned AAVMF build stalls in WFI under Apple HVF with
+		// QEMU 11.1's default virt, or with gic-version=3 forced.
+		// Keep the tested machine ABI and let HVF select its GIC.
+		if s.SecureBoot && h.accel == "hvf" {
+			machine = "virt-9.2"
+		}
+	} else if s.Windows || s.SecureBoot {
 		machine = "q35,smm=on"
 	}
 	cpu := "host"
@@ -233,7 +240,11 @@ func (h host) args(s Spec, sock string) []string {
 		args = append(args, "-drive", "if=none,id="+drive+",file="+escape(volume.Path)+",format=qcow2", "-device", device+",drive="+drive+",serial="+volume.ID)
 	}
 	if h.persistent {
-		args = append(args, "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+escape(h.firmware), "-drive", "if=pflash,format=raw,unit=1,file=uefi-vars.fd")
+		vars := "uefi-vars.fd"
+		if s.SecureBoot {
+			vars = secureVars
+		}
+		args = append(args, "-drive", "if=pflash,format=raw,unit=0,readonly=on,file="+escape(h.firmware), "-drive", "if=pflash,format=raw,unit=1,file="+vars)
 	} else if h.firmware != "" {
 		args = append(args, "-bios", h.firmware)
 	}

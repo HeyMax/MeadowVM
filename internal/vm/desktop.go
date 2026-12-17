@@ -96,6 +96,9 @@ func NewSystemDisk(ctx context.Context, s Spec) error {
 }
 
 func (h *host) prepareDesktop(ctx context.Context, s Spec) error {
+	if s.SecureBoot && !s.graphical() {
+		return errors.New("安全启动需要图形实例")
+	}
 	if s.Payload != "" {
 		if !s.graphical() || !filepath.IsAbs(s.Payload) || s.Payload == s.Seed || s.Payload == s.ISO || s.Payload == DiskPath(s) || s.Payload == s.Base {
 			return errors.New("数据光盘需要独立的绝对路径和图形控制台")
@@ -134,6 +137,12 @@ func (h *host) prepareDesktop(ctx context.Context, s Spec) error {
 		if disk.Size < 64<<30 {
 			return errors.New("Windows 系统盘的实际容量不足 64 GiB")
 		}
+	}
+	if s.SecureBoot {
+		return h.configureSecure(s)
+	}
+	if _, err := os.Lstat(filepath.Join(s.Dir, secureVars)); !os.IsNotExist(err) {
+		return errors.New("安全启动实例不能自动切换到普通固件")
 	}
 	if s.Windows || (s.Seed == "" && runtime.GOARCH == "arm64") {
 		return h.prepareUEFI(s)
@@ -300,9 +309,9 @@ func (h host) displayArgs(s Spec) []string {
 			}
 		}
 		args = append(args, "-chardev", "socket,id=chrtpm,fd=3", "-tpmdev", "emulator,id=tpm0,chardev=chrtpm", "-device", tpm+",tpmdev=tpm0")
-		if runtime.GOARCH == "amd64" {
-			args = append(args, "-global", "driver=cfi.pflash01,property=secure,value=on")
-		}
+	}
+	if runtime.GOARCH == "amd64" && (s.Windows || s.SecureBoot) {
+		args = append(args, "-global", "driver=cfi.pflash01,property=secure,value=on")
 	}
 	return args
 }

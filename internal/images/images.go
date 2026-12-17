@@ -4,7 +4,9 @@ package images
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,44 +18,37 @@ import (
 )
 
 type Image struct {
-	ID, Name, Arch, URL, SHA256, User string
-	Size                              int64
+	ID, Name, Arch, URL, SHA256, User  string
+	Size                               int64
+	MinDiskGiB, MinMemoryMiB           int
+	Family, Support, Source, Published string
+	Deprecated                         bool
 }
 
-// SHA-256 digests of the official QCOW2 files, independently checked against
-// Alpine's .sha512 and Debian's SHA512SUMS. Update the ID with the image.
+// Only release-reviewed pins are compiled into the binary. The maintenance
+// checker reads this same file and never changes it at runtime.
+//
+//go:embed catalog.json
+var catalogJSON []byte
+
+var pins = func() []Image {
+	var list []Image
+	if err := json.Unmarshal(catalogJSON, &list); err != nil {
+		panic("invalid embedded image catalog: " + err.Error())
+	}
+	return list
+}()
+
 func Catalog() []Image { return catalog(runtime.GOARCH) }
-func catalog(arch string) []Image {
-	const prefix = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/alpine-3.25.1-"
-	img := Image{ID: "alpine-3.25.1", Name: "Alpine Linux 3.25.1", Arch: arch, User: "alpine"}
-	switch arch {
-	case "arm64":
-		img.URL = prefix + "aarch64-cloudinit-r0.qcow2"
-		img.SHA256 = "14f19b593d903232e40f874d28fe63b4f32b726f1ac9ac92887b97c94b00e612"
-		img.Size = 217579520
-	case "amd64":
-		img.URL = prefix + "x86_64-cloudinit-r0.qcow2"
-		img.SHA256 = "d4b629ff291d20b96d4d8a2bd136bdd355faee3e48fe4352926f68c2a8503c58"
-		img.Size = 172359680
-	default:
-		return nil
-	}
-	return []Image{img, debian(arch)}
-}
 
-func debian(arch string) Image {
-	const release = "20260712-2537"
-	img := Image{ID: "debian-13-" + release, Name: "Debian 13", Arch: arch, User: "debian",
-		URL: "https://cloud.debian.org/images/cloud/trixie/" + release + "/debian-13-genericcloud-" + arch + "-" + release + ".qcow2"}
-	switch arch {
-	case "arm64":
-		img.SHA256 = "a3aa455be91fb458a20fad5db4f4c814f7e86d985cea360a28ad64054c3f0bab"
-		img.Size = 335413248
-	case "amd64":
-		img.SHA256 = "2cab162ddebb1ef083cca8f8261f77c93ae70f98252aabfeb1d8a28c30b191b1"
-		img.Size = 340393984
+func catalog(arch string) []Image {
+	var result []Image
+	for _, image := range pins {
+		if image.Arch == arch {
+			result = append(result, image)
+		}
 	}
-	return img
+	return result
 }
 
 func Path(dir string, img Image) string {

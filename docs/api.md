@@ -13,6 +13,16 @@
 | --- | --- |
 | GET /api/state | host、images、instances、volumes、backups 和 csrf |
 | GET /api/events | 最近 200 条本地事件，新到旧 |
+| GET /api/meadow | 返回可选解析器和默认选项 |
+| POST /api/meadow/chat | text，另可带 conversation、instanceId、provider。detached 为 true 时清除上一台机器的关联，不可同时指定 instanceId。远程请求需 remoteConsent 为 true |
+| POST /api/meadow/confirm 或 /cancel | 两条路径均以 /api/meadow 开头。提交 conversation 和 planId，限原会话一次，三分钟失效 |
+| GET /api/meadow/jobs/{id} | 回读任务。accepted 或 running 需要继续等待，done 和 failed 是终态 |
+| GET /api/macos | Apple 原生助手的可用性、安装与运行状态 |
+| POST /api/macos/open | 在宿主桌面打开独立原生窗口，安装须在窗口内确认 |
+| POST /api/secure-boot | 准备并校验固定固件，跟踪 host 的 secureBootPreparing、secureBootProblem 和 secureBootError |
+| POST /api/images/{id}/verify | 异步校验已有缓存，读取 status 和 verifiedAt |
+| POST /api/images/{id}/import | application/octet-stream，Content-Length 必须等于内置目录的原始长度，整包校验后发布 |
+| DELETE /api/images/{id} | 仅移除无依赖且无任务运行的基础镜像缓存 |
 | POST /api/images/{id}/download | 下载并校验目录内的官方镜像 |
 | POST /api/instances | name、imageId、cpus、memoryMiB、diskGiB |
 | GET /api/instances/{id}/log | 最近 64 KiB 串口输出，按不可信文本展示 |

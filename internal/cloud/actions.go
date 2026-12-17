@@ -55,6 +55,9 @@ func (m *Manager) Create(r Request) (Instance, error) {
 			return Instance{}, errors.New("此名称已存在")
 		}
 	}
+	if im, ok := m.catalog[r.ImageID]; ok && im.Deprecated {
+		return Instance{}, errors.New("该镜像已停止新建，请选择新版")
+	}
 	if err := m.admit(r, ""); err != nil {
 		return Instance{}, err
 	}
@@ -69,6 +72,12 @@ func (m *Manager) Create(r Request) (Instance, error) {
 		return Instance{}, errors.New("Windows 11 至少需要 2 核、4096 MiB 内存、64 GiB 系统盘")
 	}
 	if media.Windows {
+		if m.host.SecureBootProblem != "" || m.host.SecureBootPreparing {
+			return Instance{}, errors.New("请先在镜像库完成安全启动固件准备")
+		}
+		if m.host.WindowsProblem != "" {
+			return Instance{}, errors.New(m.host.WindowsProblem)
+		}
 		if _, e := exec.LookPath("swtpm"); e != nil {
 			return Instance{}, errors.New("需先安装 swtpm 软件 TPM，详见安装指南")
 		}
@@ -77,7 +86,7 @@ func (m *Manager) Create(r Request) (Instance, error) {
 	if err != nil {
 		return Instance{}, err
 	}
-	v := &Instance{ISO: isISO, MediaAttached: isISO, Windows: media.Windows, Network: "isolated", Ports: []vm.Port{}, ID: "v-" + Token(6), Request: r, CreatedAt: time.Now().UTC(), SSHPort: port, Snapshots: []Snapshot{}, Status: "creating"}
+	v := &Instance{SecureBoot: media.Windows, ISO: isISO, MediaAttached: isISO, Windows: media.Windows, Network: "isolated", Ports: []vm.Port{}, ID: "v-" + Token(6), Request: r, CreatedAt: time.Now().UTC(), SSHPort: port, Snapshots: []Snapshot{}, Status: "creating"}
 	if r.Workstation {
 		v.Setup = "waiting"
 		v.SetupMessage = "正在准备 Linux 系统"

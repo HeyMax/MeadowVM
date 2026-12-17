@@ -11,15 +11,25 @@ for pair in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
   mkdir -p "$out"
   CGO_ENABLED=0 GOOS="${pair%-*}" GOARCH="${pair#*-}" go build -buildvcs=false -trimpath -ldflags='-s -w' -o "$out/meadowvm" ./cmd/meadowvm
   cp install.sh README.md LICENSE SECURITY.md "$out/"
+  cp scripts/setup-local-ai.sh "$out/"
+  mkdir -p "$out/scripts" "$out/internal/images"
+  cp scripts/check-catalog.py "$out/scripts/"
+  cp internal/images/catalog.json "$out/internal/images/"
   mkdir -p "$out/docs/screenshots" "$out/desktop/windows"
   cp docs/*.md "$out/docs/"
   cp docs/screenshots/*.png "$out/docs/screenshots/"
   cp desktop/windows/README.md "$out/desktop/windows/"
+  mkdir -p "$out/desktop/macos/guest"
+  cp desktop/macos/guest/README.md "$out/desktop/macos/guest/"
   mkdir -p "$out/web/tests"
   cp web/tests/README.md web/tests/viewer.md "$out/web/tests/"
   cp -R web/vendor-licenses "$out/web/"
   case "$pair" in darwin-*) cp '打开MeadowVM.command' "$out/";; esac
-  (cd "$out"; shasum -a 256 meadowvm > SHA256SUMS)
+  if [ "$(uname -s)" = Darwin ] && [ "${pair%-*}" = darwin ]; then
+    desktop/macos/helpers.sh "$out" "${pair#*-}"
+  fi
+  (cd "$out"; shasum -a 256 meadowvm > SHA256SUMS
+   for helper in meadowvm-apple meadowvm-macos; do if [ -f "$helper" ]; then shasum -a 256 "$helper" >> SHA256SUMS; fi; done)
   COPYFILE_DISABLE=1 tar -czf "dist/$folder.tar.gz" -C "$work" "$folder"
 done
 for arch in amd64 arm64; do

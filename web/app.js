@@ -223,7 +223,7 @@ function command(text) {
   return div('command', el('code', '', text), b);
 }
 
-async function api(path, body, method = 'GET') {
+async function api(path, body, method = 'GET', timeout = method === 'GET' ? 9000 : 90000) {
   const headers = { 'Accept': 'application/json' };
   if (accessToken && path !== '/api/session') headers.Authorization = 'Bearer ' + accessToken;
   if (body !== undefined) {
@@ -239,7 +239,7 @@ async function api(path, body, method = 'GET') {
       redirect: 'error',
       cache: 'no-store',
       body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(method === 'GET' ? 9000 : 90000),
+      signal: AbortSignal.timeout(timeout),
     });
   } catch (error) {
     throw new Error(
@@ -263,6 +263,7 @@ async function api(path, body, method = 'GET') {
   return json;
 }
 function logout() {
+  globalThis.MeadowUI?.clear();
   closeDesktop();
   loggedOut = true;
   connected = false;
@@ -341,12 +342,14 @@ function refresh(manual = false) {
     qs('#refresh').title = '上次同步 ' + new Date().toLocaleTimeString('zh-CN');
     render();
     if (manual) {
+      syncMac(true);
       refreshEvents();
       toast('已同步最新状态');
     }
   }).catch((e) => {
     if (loggedOut) return;
     connected = false;
+    globalThis.MeadowUI?.sync();
     qs('#nav-create').disabled = true;
     qs('#connection').className = 'status error';
     qs('#connection').textContent = '连接中断';
@@ -365,6 +368,8 @@ function refresh(manual = false) {
 }
 function render() {
   if (!state || !connected) return;
+  globalThis.MeadowUI?.sync();
+  syncMac();
   const { host, images, instances, media } = state;
   const r = route(), actual = getVM(r.id);
   if (pendingCreation && (Date.now() >= pendingCreation.expires || getVM(pendingCreation.vm.id))) {
@@ -386,7 +391,7 @@ function render() {
   qs('#host-name').title = host.name || '';
   qs('#host-system').textContent = [os(host.os), host.arch].filter(Boolean).join(' · ');
   qs('#nav-count').textContent = instances.length || '';
-  qs('#nav-create').disabled = actionBusy || !!host.problem || !(images.length || media.length);
+  qs('#nav-create').disabled = actionBusy || !!host.problem || !(usableImages().length || media.length);
   qs('#connection').textContent = host.problem ? '环境异常' : '本机在线';
   qs('#connection').className = 'status ' + (host.problem ? 'error' : 'ready');
   qs('#notice').hidden = !host.problem || r.page === 'host';
@@ -459,6 +464,10 @@ function render() {
     ? events()
     : detail(vm, r.tab, currentLog);
   main.replaceChildren(content);
+  if (r.page === 'images' && scrollWindows) {
+    scrollWindows = false;
+    qs('#os-windows')?.scrollIntoView({ block: 'start' });
+  }
   if (desktopTab && vm.status === 'running' && qs('#desktop-screen')) mountDesktop(vm);
   if (inSearch && qs('#query')) {
     const input = qs('#query');
@@ -505,9 +514,10 @@ function mutate(b) {
   return b;
 }
 function home() {
-  const { host, instances, images } = state;
+  const { host, instances } = state;
+  const images = usableImages();
   if (!instances.length) {
-    const alpine = getImage(workstationImage);
+    const alpine = usableImage(workstationImage);
     const server = images[0];
     const createDesktop = enabled(
       button('quick-desktop', '创建 Linux 桌面', 'auto', 'btn primary'),
@@ -518,24 +528,40 @@ function home() {
       !actionBusy,
     );
     const linkISO = link('#images', 'btn', icon('cd'), 'Windows / ISO');
+    linkISO.addEventListener('click', () => {
+      scrollWindows = true;
+    });
+    const native = button('open-mac', 'macOS 实验环境', 'auto', 'text-link custom-create');
+    native.id = 'home-mac';
+    native.hidden = !macState?.available || !!macFailure;
     const hero = div(
       'center hero',
       qs('#art').content.cloneNode(true),
       title('创建第一台云主机'),
-      alpine
-        ? sub('推荐轻量 Linux 桌面，打开浏览器就能用。')
-        : server
-        ? sub(server.name + ' · 1 核 · 1 GiB 内存 · ' + Math.max(8, server.minDiskGiB || 2) + ' GiB 系统盘')
+      alpine ? sub('推荐轻量 Linux 桌面，打开浏览器就能用。') : server
+        ? sub(
+          server.name + ' · 1 核 · ' + mem(Math.max(1024, server.minMemoryMiB || 0)) + ' 内存 · ' +
+            Math.max(8, server.minDiskGiB || 2) + ' GiB 系统盘',
+        )
         : sub('导入本机 ISO 文件即可安装系统。'),
       host.problem
         ? div('actions', link('#host', 'btn primary', '检查运行环境', icon('arrow')))
         : div('actions quick-actions', alpine && createDesktop, server && createServer, linkISO),
       alpine
-        ? el('small', 'hero-help', alpine.name + ' · 2 核 · 1.5 GiB 内存 · 8 GiB 系统盘')
+        ? el(
+          'small',
+          'hero-help',
+          alpine.name + ' · 2 核 · ' + mem(Math.max(1536, alpine.minMemoryMiB || 0)) + ' 内存 · ' +
+            gib(Math.max(8, alpine.minDiskGiB || 0)) + ' 系统盘',
+        )
         : server && el('small', 'hero-help', '默认创建命令行服务器。图形系统可用 ISO 安装。'),
       alpine && el('small', 'hero-install', '首次需从 Alpine 官方源下载桌面软件，云主机保持网络隔离。'),
-      (server || state.media.length > 0) && !host.problem &&
-        enabled(button('create', '自定义配置', 'adjust', 'text-link custom-create'), !actionBusy),
+      div(
+        'actions quick-links',
+        (server || state.media.length > 0) && !host.problem &&
+          enabled(button('create', '自定义配置', 'adjust', 'text-link custom-create'), !actionBusy),
+        native,
+      ),
     );
     return div('page empty-page', hero, stats());
   }
@@ -587,6 +613,7 @@ function home() {
       'list-tools',
       div('search', icon('find'), search),
       select,
+      macState?.available && !macFailure && button('open-mac', 'macOS', 'auto', 'btn compact'),
       enabled(
         button('create', '新建云主机', 'plus', 'btn primary'),
         !host.problem && (images.length || state.media.length) && !actionBusy,
@@ -627,7 +654,7 @@ function instanceRow(v) {
   open.setAttribute('aria-label', '查看 ' + v.name + ' 详情');
   open.title = '查看详情';
   row.append(div('actions row-actions', primary, open));
-  if (v.status === 'creating' && img?.status === 'downloading') row.append(imageProgress(img));
+  if (v.status === 'creating' && imageInFlight(img)) row.append(imageProgress(img));
   if (v.error) row.append(div('inline-error', v.error));
   if (v.workstation && v.setup === 'error') {
     row.append(div('inline-error', v.setupMessage || '桌面安装中断，可到桌面页重试。'));
@@ -637,57 +664,335 @@ function instanceRow(v) {
 function imageProgress(i) {
   const bar = el('progress');
   const n = Number(i.downloaded) || 0, max = Number(i.size) || 0;
-  if (max > 0) {
+  const verifying = i.status === 'verifying' || (max > 0 && n >= max);
+  if (max > 0 && !verifying) {
     bar.max = max;
     bar.value = Math.min(max, n);
   }
-  bar.setAttribute('aria-label', '下载镜像进度');
-  const percent = max > 0 ? ' / ' + bytes(max) + ' · ' + Math.min(100, Math.floor(100 * n / max)) + '%' : '';
-  return div('progress', span('muted', max && n >= max ? '校验镜像…' : '下载中 · ' + bytes(n) + percent), bar);
+  bar.setAttribute('aria-label', '镜像处理进度');
+  const percent = max ? ' / ' + bytes(max) + ' · ' + Math.min(100, Math.floor(100 * n / max)) + '%' : '';
+  return div(
+    'progress',
+    span(
+      'muted',
+      verifying
+        ? '正在验证 SHA-256…'
+        : (i.status === 'importing' ? '正在导入 · ' : '下载中 · ') + bytes(n) + percent,
+    ),
+    bar,
+  );
 }
+const imageInFlight = (i) => ['downloading', 'verifying', 'importing'].includes(i?.status);
+const usableImages = () => state.images.filter((i) => !i.deprecated);
+const usableImage = (id) => usableImages().find((i) => i.id === id);
+const supportLabel = (i) => ({ tested: '已测试', preview: '预览', legacy: '历史版本' })[i.support] || '未标注';
 function imageStatus(i) {
   return status(
-    ({ missing: '未下载', ready: '已就绪', error: '下载失败', downloading: '下载中' })[i.status] || i.status,
+    ({
+      missing: '未下载',
+      ready: '已就绪',
+      error: '处理失败',
+      downloading: '下载中',
+      verifying: '校验中',
+      importing: '导入中',
+    })[i.status] || i.status,
     i.status,
   );
 }
-function library() {
-  const rows = state.images.map((i) => {
-    const actions = div('actions');
-    if (i.status === 'missing' || i.status === 'error') {
+function official(source, label) {
+  if (typeof source !== 'string' || !/^https:\/\//i.test(source)) return null;
+  try {
+    const u = new URL(source);
+    if (u.protocol !== 'https:' || u.username || u.password) return null;
+    const a = link(u.href, 'text-link', label, icon('arrow'));
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    return a;
+  } catch {
+    return null;
+  }
+}
+const expandedImages = new Set();
+let scrollWindows = false;
+let imageTerm = '', imageFamily = '';
+function imageRow(i) {
+  const busy = imageInFlight(i);
+  const cache = i.cached === true || Number(i.cachedBytes) > 0 || i.status === 'ready';
+  const used = Number(i.references) > 0;
+  const actions = div('actions');
+  if (!i.deprecated) {
+    if (!cache && (i.status === 'missing' || i.status === 'error')) {
       actions.append(
         mutate(
           button('download', i.status === 'error' ? '重新下载' : '下载镜像', 'download', 'btn compact', i.id),
         ),
       );
     }
-    if (i.status === 'ready') {
+    if (i.status !== 'error') {
       actions.append(
-        enabled(button('create', '创建主机', 'plus', 'btn compact', i.id), !state.host.problem && !actionBusy),
+        enabled(
+          button('create', '创建主机', 'plus', 'btn compact', i.id),
+          !state.host.problem && !actionBusy && !busy,
+        ),
       );
     }
-    const meta = [i.arch, i.size ? bytes(i.size) : '', i.user ? '用户 ' + i.user : ''].filter(Boolean).join(
-      ' · ',
-    );
-    return div(
-      'row image-row',
+  }
+  const tags = div(
+    'image-tags',
+    el('strong', '', i.name),
+    span('support ' + (i.support === 'tested' ? 'tested' : ''), supportLabel(i)),
+    i.deprecated ? span('support retired', '已停用') : null,
+  );
+  const references = i.references == null ? '引用未知' : used ? i.references + ' 台引用' : '未引用';
+  const storage = i.cachedBytes == null ? '' : ('占用 ' + bytes(i.cachedBytes));
+  const detail = el('details', 'image-editor', el('summary', '', '版本与维护'));
+  detail.open = expandedImages.has(i.id);
+  detail.addEventListener('toggle', () => {
+    if (detail.isConnected) {
+      if (detail.open) expandedImages.add(i.id);
+      else expandedImages.delete(i.id);
+    }
+  });
+  const picker = el('input');
+  picker.type = 'file';
+  picker.accept = '.qcow2,.img';
+  picker.hidden = true;
+  const load = button('local-image', '导入本地文件', 'disk', 'btn compact', i.id);
+  load.addEventListener('click', () => picker.click());
+  picker.addEventListener('change', () => {
+    selectMedia(picker.files[0], null, i);
+    picker.value = '';
+  });
+  const inspect = enabled(
+    mutate(button('verify-image', '重新校验', 'shield', 'btn compact', i.id)),
+    !busy && cache && !actionBusy,
+  );
+  const remove = enabled(
+    mutate(button('delete-image', '移除缓存', 'trash', 'btn compact danger', i.id)),
+    !busy && cache && !actionBusy && i.references === 0,
+    used ? '仍有关联云主机，请先解除引用。' : '只允许移除未引用的缓存。',
+  );
+  const panel = div(
+    'image-properties',
+    pairs(
+      ['版本标识', i.id],
+      ['发布日期', i.published],
+      ['最低内存', i.minMemoryMiB ? mem(i.minMemoryMiB) : '—'],
+      ['最小系统盘', i.minDiskGiB ? gib(i.minDiskGiB) : '—'],
+      ['登录用户', i.user],
+      ['上次校验', date(i.verifiedAt)],
+    ),
+    div(
+      'line',
+      div(
+        'actions',
+        !i.deprecated && !cache && enabled(load, !busy && !actionBusy),
+        picker,
+        cache && inspect,
+        cache && remove,
+      ),
+      official(i.source, '官方来源'),
+    ),
+  );
+  if (i.deprecated) panel.append(sub('此版本已停用，仅供已有实例维护。'));
+  else if (!cache) {
+    panel.append(sub('只接受指定版本的本地 QCOW2 文件，文件长度和 SHA-256 必须与目录记录完全一致。'));
+  }
+  if (used) panel.append(sub('缓存仍被引用，请保留该文件。'));
+  detail.append(panel);
+  return div(
+    'catalog-row',
+    div(
+      'catalog-head',
       div(
         'identity',
         div('glyph', icon('image')),
-        div('row-title', el('strong', '', i.name), span('muted', meta)),
+        div(
+          'row-title',
+          tags,
+          span('muted', [i.arch, i.size ? bytes(i.size) : '', references, storage].filter(Boolean).join(' · ')),
+        ),
       ),
       imageStatus(i),
       actions,
-      i.status === 'downloading' && imageProgress(i),
-      i.error && div('inline-error', i.error),
+    ),
+    busy && imageProgress(i),
+    i.error && div('inline-error', i.error),
+    i.error && cache && sub(used
+      ? '请保留原文件，核对可信备份。有引用时不会自动覆盖。'
+      : '请在「版本与维护」中重新校验。若文件已损坏，可先移除缓存，再下载或导入。'),
+    detail,
+  );
+}
+function removeImage(id) {
+  const item = getImage(id);
+  if (!item || item.references !== 0 || imageInFlight(item)) return;
+  showForm(
+    '移除「' + item.name + '」缓存？',
+    sub('将删除本机缓存的系统镜像，不会删除原始下载来源或现有云主机。'),
+    '移除缓存',
+    () => send('/api/images/' + encoded(id), {}, '镜像缓存已移除', 'DELETE'),
+    { danger: true },
+  );
+}
+function linuxSection() {
+  const search = el('input');
+  search.type = 'search';
+  search.placeholder = '搜索系统或版本';
+  search.value = imageTerm;
+  search.id = 'query';
+  search.setAttribute('aria-label', search.placeholder);
+  const filter = el('select');
+  filter.setAttribute('aria-label', '发行版');
+  filter.add(new Option('全部发行版', ''));
+  const families = [...new Set(state.images.map((i) => i.family).filter(Boolean))];
+  for (const family of families) filter.add(new Option(family, family));
+  if (families.includes(imageFamily)) filter.value = imageFamily;
+  const head = div(
+    'line',
+    el('h3', '', 'Linux 云镜像'),
+    div('catalog-filters', div('search', icon('find'), search), filter),
+  );
+  const list = div('catalog-list');
+  function update() {
+    imageTerm = search.value;
+    imageFamily = filter.value;
+    const rows = state.images.filter((i) =>
+      (!imageFamily || i.family === imageFamily) &&
+      [i.family, i.id, i.name, i.arch, i.published, supportLabel(i)].join(' ').toLowerCase().includes(
+        imageTerm.trim().toLowerCase(),
+      )
     );
+    if (!rows.length) {
+      const reset = button('reset-images', '清除筛选', null, 'text-link');
+      reset.addEventListener('click', () => {
+        search.value = '';
+        filter.value = '';
+        update();
+        search.focus();
+      });
+      list.replaceChildren(
+        div(
+          'center no-match',
+          imageTerm || imageFamily ? '没有匹配的版本。' : '没有适用于 ' + state.host.arch + ' 的云镜像。',
+          (imageTerm || imageFamily) && reset,
+        ),
+      );
+    } else list.replaceChildren(...rows.map(imageRow));
+  }
+  search.addEventListener('input', update);
+  filter.addEventListener('change', update);
+  update();
+  const section = el(
+    'section',
+    'platform-section',
+    head,
+    sub('首次创建时自动下载和校验。已停用的版本不能创建新主机。'),
+    list,
+  );
+  section.id = 'os-linux';
+  return section;
+}
+let macState = null, macLoading = false, macTimestamp = 0, macTimer = 0, macFailure = '';
+function syncMac(force = false) {
+  if (!state || !connected || loggedOut || macLoading) return;
+  const r = route();
+  if (
+    r.page !== 'images' && !(r.page === 'home' && state.host.os === 'darwin' && state.host.arch === 'arm64')
+  ) return;
+  if (!force && Date.now() - macTimestamp < 30000) return;
+  macLoading = true;
+  macTimestamp = Date.now();
+  api('/api/macos').then((value) => {
+    macState = value;
+    macFailure = '';
+  }).catch(() => {
+    macFailure = '无法读取 macOS 原生面板状态。';
+  }).finally(() => {
+    macLoading = false;
+    if (loggedOut) return;
+    refreshMacElements();
+    clearTimeout(macTimer);
+    if (macState?.installing && !macFailure) macTimer = setTimeout(() => syncMac(true), 8000);
   });
+}
+function macSection() {
+  const section = el('section', 'platform-section');
+  section.id = 'os-macos';
+  const available = macState?.available && !macFailure;
+  const description = macFailure ||
+    (available
+      ? macState.installing
+        ? '安装中'
+        : macState.running
+        ? '正在运行'
+        : macState.installed
+        ? '已安装'
+        : '可在本机安装'
+      : macState?.reason || (!macState ? '正在检查本机…' : '需要 Apple 芯片 Mac 和 MeadowVM 原生组件。'));
+  const action = available
+    ? enabled(mutate(button('open-mac', '打开原生面板', 'auto', 'btn compact')), !actionBusy)
+    : button('check-mac', '重新检查', 'refresh', 'btn compact');
+  section.append(div('line', el('h3', '', 'macOS 实验环境'), action), sub(description));
+  if (macState?.installing && typeof macState.progress === 'number') {
+    const bar = el('progress');
+    bar.setAttribute('aria-label', 'macOS 安装进度');
+    bar.max = 1;
+    bar.value = Math.max(0, macState.progress > 1 ? macState.progress / 100 : macState.progress);
+    section.append(bar);
+  }
+  if (macState?.version || macState?.model) {
+    section.append(sub([macState.version, macState.model].filter(Boolean).join(' · ')));
+  }
+  if (macState?.error) section.append(div('inline-error', macState.error));
+  if (available) {
+    section.append(
+      el('small', '', '独立于云主机列表。请在原生面板中选择 Apple 恢复 IPSW 或请求官方映像，确认后才会安装。'),
+    );
+  }
+  return section;
+}
+function refreshMacElements() {
+  if (qs('#os-macos')) qs('#os-macos').replaceWith(macSection());
+  const home = qs('#home-mac');
+  if (home) home.hidden = !macState?.available || !!macFailure;
+  const badge = qs('#mac-availability');
+  if (badge) badge.textContent = macState?.available && !macFailure ? '原生面板' : 'Apple 芯片 Mac';
+}
+function openMac() {
+  if (!macState?.available || macFailure) {
+    toast('请先在镜像库检查 macOS 组件。', true);
+    return;
+  }
+  send('/api/macos/open', {}, '已请求打开本机原生面板。', 'POST', () => syncMac(true));
+}
+function library() {
+  function platform(target, name, detail, glyph) {
+    const b = button('platform', null, glyph, 'platform');
+    const desc = span('muted', detail);
+    if (target === 'macos') desc.id = 'mac-availability';
+    b.append(div('row-title', el('strong', '', name), desc));
+    b.addEventListener('click', () => {
+      const section = qs('#os-' + target);
+      section?.scrollIntoView({ block: 'start' });
+      if (target === 'linux') qs('#query')?.focus({ preventScroll: true });
+    });
+    return b;
+  }
+  const media = mediaLibrary();
+  media.id = 'os-windows';
   return div(
-    'page',
-    title('系统镜像'),
-    sub('镜像会缓存在本机。同一系统只需下载一次，创建云主机时也可自动下载。'),
-    rows.length ? div('list', ...rows) : div('center no-match', '没有适用于 ' + state.host.arch + ' 的镜像。'),
-    mediaLibrary(),
+    'page catalog',
+    title('系统与镜像'),
+    div(
+      'platforms',
+      platform('linux', 'Linux', state.images.length + ' 个版本', 'terminal'),
+      platform('windows', 'Windows / ISO', state.media.length + ' 张安装盘', 'cd'),
+      platform('macos', 'macOS', macState?.available && !macFailure ? '原生面板' : 'Apple 芯片 Mac', 'auto'),
+    ),
+    linuxSection(),
+    media,
+    macSection(),
   );
 }
 function pairs(...list) {
@@ -696,6 +1001,55 @@ function pairs(...list) {
 function group(name, content) {
   return el('section', 'group', el('h3', '', name), content);
 }
+function windowsMode() {
+  const h = state.host;
+  return h.os === 'darwin' && h.arch === 'arm64' && h.windowsAccelerator === 'tcg'
+    ? '兼容模式 · 软件模拟，安装首屏可能需要 2 分钟以上，不适合游戏性能评估。'
+    : '';
+}
+function windowsBlock() {
+  const h = state.host;
+  return h.windowsProblem || (h.secureBootPreparing ? '正在下载并校验安全启动固件。' : '') ||
+    h.secureBootProblem || h.secureBootError || '';
+}
+function secureBootCard() {
+  const h = state.host;
+  if (h.secureBootProblem == null && !h.secureBootError && !h.secureBootPreparing) return null;
+  const pending = !!h.secureBootPreparing;
+  const blocked = pending || !!h.secureBootProblem || !!h.secureBootError;
+  const summary = pending ? '正在下载并校验固件…' : blocked ? '需要准备安全启动固件' : '安全启动固件已就绪';
+  const action = blocked &&
+    enabled(
+      mutate(
+        button(
+          'secure-boot',
+          pending ? '准备中…' : h.secureBootError ? '重试准备' : '准备安全启动',
+          'download',
+          'btn compact',
+        ),
+      ),
+      !pending && !actionBusy,
+    );
+  const info = div('secure-description', el('strong', '', 'Windows 安全启动'), sub(summary));
+  if (blocked && !pending) {
+    if (h.secureBootProblem) info.append(sub(h.secureBootProblem));
+    if (h.secureBootError && h.secureBootError !== h.secureBootProblem) {
+      info.append(el('p', 'secure-error', h.secureBootError));
+    }
+  }
+  if (pending) info.append(el('progress'));
+  info.append(
+    el(
+      'small',
+      '',
+      blocked
+        ? '从官方来源下载并校验固件，仅用于新建 Windows 主机。现有主机不会更改。'
+        : '仅用于新建 Windows 主机。实际兼容性取决于系统和应用。',
+    ),
+  );
+  return div('secure-card', icon('shield'), info, action);
+}
+
 function hostInfo() {
   const h = state.host;
   return div(
@@ -708,6 +1062,7 @@ function hostInfo() {
     h.problem ? note(h.problem) : null,
     h.windowsProblem ? note('Windows 依赖未就绪。' + h.windowsProblem) : null,
     stats(),
+    secureBootCard(),
     group(
       '运行环境',
       pairs(['系统', os(h.os)], ['处理器架构', h.arch], ['虚拟化加速', accel(h.accelerator)], [
@@ -771,6 +1126,8 @@ function detail(v, tab, currentLog) {
       ? '请先检查云主机状态。'
       : v.ready && v.status === 'running'
       ? '在宿主机的终端执行下方命令。'
+      : v.imageId?.startsWith('ubuntu-26.04-') && v.network !== 'nat'
+      ? '正在等待 SSH。Ubuntu 26.04 首次启动会等待网络就绪，隔离模式下可能需要两到四分钟。'
       : '正在等待 SSH 就绪，首次启动可能需要几分钟。';
     body = div(
       'tab-body',
@@ -871,7 +1228,7 @@ function detail(v, tab, currentLog) {
       ctas,
     ),
     v.error ? note(v.error) : null,
-    v.status === 'creating' && img?.status === 'downloading' ? imageProgress(img) : null,
+    v.status === 'creating' && imageInFlight(img) ? imageProgress(img) : null,
     nav,
     v.workstation && tab !== 'desktop' && setupPanel(v, tab),
     body,
@@ -1033,6 +1390,19 @@ function updateCreateDialog() {
   const selector = qs('#image-select'), area = qs('#image-help');
   if (!area || !selector || !dialog.open) return;
   const i = getImage(selector.value), iso = getMedia(selector.value);
+  const issue = windowsBlock();
+  for (const option of selector.options) if (getMedia(option.value)?.windows) option.disabled = !!issue;
+  if (iso?.windows && !actionBusy) {
+    dialog.querySelector('button[type=submit]').disabled = !!issue;
+    if (issue) {
+      area.replaceChildren(
+        span('secure-error', issue + ' '),
+        link('#images', 'text-link', '前往镜像库检查环境'),
+      );
+      area.querySelector('a').onclick = () => dialog.close();
+      return;
+    }
+  }
   if (!i && !iso) {
     area.textContent = '镜像不可用';
     return;
@@ -1053,14 +1423,14 @@ function nextName(prefix = 'cloud') {
   return prefix + '-' + n;
 }
 function quickDesktop() {
-  const image = getImage(workstationImage);
+  const image = usableImage(workstationImage);
   if (!image || state.host.problem || actionBusy) return;
   launch({
     name: nextName('studio'),
     imageId: image.id,
     cpus: 2,
-    memoryMiB: 1536,
-    diskGiB: 8,
+    memoryMiB: Math.max(1536, image.minMemoryMiB || 0),
+    diskGiB: Math.max(8, image.minDiskGiB || 0),
     workstation: true,
     desktop: true,
   });
@@ -1112,27 +1482,31 @@ function launch(payload) {
   });
 }
 function quickCreate() {
-  const image = state?.images[0];
+  const image = state && usableImages()[0];
   if (!image || state.host.problem || actionBusy) return;
   launch({
     name: nextName(),
     imageId: image.id,
     cpus: 1,
-    memoryMiB: 1024,
+    memoryMiB: Math.max(1024, image.minMemoryMiB || 0),
     diskGiB: Math.max(8, image.minDiskGiB || 2),
   });
 }
 function create(imageId) {
-  if (!state || (!state.images.length && !state.media.length) || state.host.problem || actionBusy) return;
+  if (!state || (!usableImages().length && !state.media.length) || state.host.problem || actionBusy) return;
   if (smallScreen.matches) setPanel(false);
-  const alpine = getImage(workstationImage);
+  const alpine = usableImage(workstationImage);
+  if (getImage(imageId)?.deprecated) {
+    toast('此版本已停用，请选择其他镜像。', true);
+    return;
+  }
   const initial = getMedia(imageId)
     ? 'iso'
     : getImage(imageId)
     ? 'server'
     : alpine
     ? 'desktop'
-    : state.images.length
+    : usableImages().length
     ? 'server'
     : 'iso';
   const tabs = el('fieldset', 'purpose', el('legend', 'visually-hidden', '主机用途'));
@@ -1196,8 +1570,8 @@ function create(imageId) {
     formFields.hidden = missing;
     noMedia.hidden = !missing;
     save.hidden = missing;
-    save.disabled = missing || !!(win && state.host.windowsProblem);
-    formError(win && state.host.windowsProblem || '');
+    save.disabled = missing || !!(win && windowsBlock());
+    formError('');
     name.required = !missing;
     resources.querySelectorAll('input').forEach((input) => input.required = !missing);
     if (missing) return;
@@ -1210,17 +1584,20 @@ function create(imageId) {
     const body = workstation
       ? '开源轻量 Linux 桌面，图形加速能力有限。首次需从 Alpine 官方源下载桌面软件，云主机保持网络隔离。'
       : win
-      ? 'Windows 至少需要 2 核、4 GiB 内存和 64 GiB 磁盘。不保证 3D 加速，暂不支持快照、备份和数据云盘。'
+      ? windowsMode() +
+        'Windows 至少需要 2 核、4 GiB 内存和 64 GiB 磁盘。不保证 3D 加速，暂不支持快照、备份和数据云盘。'
       : iso
       ? '默认网络隔离，请在「桌面」中离线安装系统。'
+      : image?.id.startsWith('ubuntu-26.04-')
+      ? '通过 SSH 登录，默认隔离网络。Ubuntu 26.04 首次启动会等待网络就绪，可能需要两到四分钟。建议至少 8 GiB 磁盘。'
       : '通过 SSH 使用命令行，系统将自动配置密钥。默认禁止出站。';
     message.replaceChildren(icon(win ? 'alert' : workstation ? 'auto' : 'shield'), sub(body));
     for (
       const [control, min, preset] of [[cpu, win ? 2 : 1, iso ? 4 : workstation ? 2 : 1], [
         ram,
-        win ? 4096 : workstation ? 1024 : 512,
+        win ? 4096 : Math.max(workstation ? 1024 : 512, image?.minMemoryMiB || 0),
         iso ? 8192 : workstation ? 1536 : 1024,
-      ], [disk, win ? 64 : workstation ? 6 : image?.minDiskGiB || 2, iso ? 80 : 8]]
+      ], [disk, win ? 64 : Math.max(workstation ? 6 : 2, image?.minDiskGiB || 0), iso ? 80 : 8]]
     ) {
       control.min = min;
       if (reset) control.value = Math.max(preset, min);
@@ -1237,10 +1614,16 @@ function create(imageId) {
       name.value = generated;
     }
     source.replaceChildren();
-    const choices = purpose === 'iso' ? state.media : purpose === 'desktop' ? [alpine] : state.images;
+    const choices = purpose === 'iso' ? state.media : purpose === 'desktop' ? [alpine] : usableImages();
     for (const item of choices) {
-      const option = new Option(item.name + ' · ' + item.arch, item.id);
-      if (item.windows && state.host.windowsProblem) {
+      const option = new Option(
+        item.name + ' · ' + item.arch +
+          (purpose === 'iso'
+            ? ''
+            : ' · ' + supportLabel(item) + (item.published ? ' · ' + item.published : '')),
+        item.id,
+      );
+      if (item.windows && windowsBlock()) {
         option.disabled = true;
         option.textContent += ' · 缺少依赖';
       }
@@ -1263,7 +1646,7 @@ function create(imageId) {
     radio.value = key;
     radio.type = 'radio';
     radio.checked = initial === key;
-    radio.disabled = key === 'desktop' ? !alpine : key === 'server' && !state.images.length;
+    radio.disabled = key === 'desktop' ? !alpine : key === 'server' && !usableImages().length;
     const item = el('label', 'purpose-item', radio, icon(glyph), span('', caption));
     item.htmlFor = radio.id;
     radio.addEventListener('change', () => {
@@ -1286,11 +1669,11 @@ function create(imageId) {
       return;
     }
     const iso = getMedia(source.value);
-    if (iso?.windows && state.host.windowsProblem) {
-      formError(state.host.windowsProblem);
+    if (iso?.windows && windowsBlock()) {
+      formError(windowsBlock());
       return;
     }
-    if (!iso && !getImage(source.value)) {
+    if (!iso && !usableImage(source.value)) {
       formError('该镜像已不可用，请重新选择。');
       return;
     }
@@ -1451,6 +1834,23 @@ document.addEventListener('click', (event) => {
     case 'cancel':
       if (!actionBusy) dialog.close();
       break;
+    case 'check-mac':
+      syncMac(true);
+      break;
+    case 'open-mac':
+      openMac();
+      break;
+    case 'delete-image':
+      removeImage(id);
+      break;
+    case 'verify-image':
+      send('/api/images/' + encoded(id) + '/verify', {}, '已请求校验镜像，请查看镜像状态。');
+      break;
+    case 'secure-boot':
+      if (
+        state && !state.host.secureBootPreparing && (state.host.secureBootProblem || state.host.secureBootError)
+      ) send('/api/secure-boot', {}, '已经请求准备固件，请查看校验状态。');
+      break;
     case 'quick-desktop':
       quickDesktop();
       break;
@@ -1531,7 +1931,7 @@ dialog.addEventListener('close', () => {
   if (!dialog.open) dialog.replaceChildren();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.defaultPrevented || e.target.closest?.('.desktop-screen')) return;
+  if (e.defaultPrevented || e.target.closest?.('.desktop-screen, #meadow')) return;
   if (e.key === 'Escape' && !dialog.open && smallScreen.matches) setPanel(false);
   if (
     e.key === '/' && !dialog.open && qs('#query') && !e.ctrlKey && !e.altKey && !e.metaKey &&
@@ -1559,14 +1959,14 @@ async function poll() {
     refreshLog();
     refreshEvents();
   }
-  const waiting =
+  const waiting = !!state?.host.secureBootPreparing ||
     state?.instances.some((v) =>
       ['creating', 'starting', 'stopping', 'snapshotting', 'backing-up', 'restoring', 'restarting'].includes(
         v.status,
       ) ||
       waitingSSH(v) || (v.workstation && v.status === 'running' && ['waiting', 'installing'].includes(v.setup))
     ) ||
-    state?.images.some((i) => i.status === 'downloading') ||
+    state?.images.some(imageInFlight) ||
     state?.backups.some((b) => ['creating', 'restoring'].includes(b.status));
   setTimeout(poll, waiting || qs('#log') ? 1800 : 4800);
 }
@@ -1830,7 +2230,12 @@ function configuration(v) {
 function configure(v) {
   const current = configuration(v);
   const cpu = numeric('cpus', v.cpus, v.windows ? 2 : 1, 8),
-    ram = numeric('memoryMiB', v.memoryMiB, v.windows ? 4096 : v.workstation ? 1024 : 512, 16384);
+    ram = numeric(
+      'memoryMiB',
+      v.memoryMiB,
+      v.windows ? 4096 : Math.max(v.workstation ? 1024 : 512, getImage(v.imageId)?.minMemoryMiB || 0),
+      16384,
+    );
   const mode = el('select');
   mode.name = 'network';
   mode.add(new Option('隔离网络 · 禁止出站', 'isolated'));
@@ -2091,8 +2496,27 @@ function installation(v) {
             '请先关机',
           ),
       ),
+      v.windows &&
+        (v.secureBoot === true
+          ? div(
+            'network compact',
+            icon('shield'),
+            div(
+              '',
+              el('strong', '', '已配置安全启动固件'),
+              sub(windowsMode() + '这不代表系统已启用安全启动，也不保证游戏或反作弊组件兼容。'),
+            ),
+          )
+          : div('network compact', icon('shield'), div('',note('旧配置不支持安全启动。原机和磁盘将保留，新建的虚拟机需要重新安装系统。'),
+          getMedia(v.imageId) && !state.host.secureBootProblem && !state.host.windowsProblem && !state.host.secureBootPreparing ?
+          button('create','使用原安装盘新建安全虚拟机','plus','btn compact',v.imageId) :
+          link('#images','text-link','查看安全启动与安装盘',icon('arrow'))))),
       v.windows
-        ? note('Windows 为实验性支持，不保证 3D 加速。请自备许可证。暂不支持快照、备份和额外数据云盘。')
+        ? el(
+          'small',
+          '',
+          'Windows 为实验性支持，不保证 3D 加速。请自备许可证。暂不支持快照、备份和额外数据云盘。',
+        )
         : el('small', '', 'ISO 安装的系统暂不支持备份。'),
     ),
   );
@@ -2145,7 +2569,14 @@ function desktopTabBody(v) {
       'desktop-panel',
       toolbar,
       v.windows && v.mediaAttached &&
-        div('windows-boot', icon('cd'), span('', '看到 Press any key 时，点黑色画面再按空格。错过后可重启。')),
+        div(
+          'windows-boot',
+          icon('cd'),
+          span(
+            '',
+            '看到 Press any key 时，点黑色画面再按空格。错过后可重启。' + (v.secureBoot ? windowsMode() : ''),
+          ),
+        ),
       v.workstation && setupPanel(v, 'desktop'),
       div('desktop-stage', screen, overlay),
     ),
@@ -2300,8 +2731,8 @@ function mediaLibrary() {
         'actions',
         enabled(
           button('create', '安装系统', 'auto', 'btn compact', i.id),
-          !state.host.problem && !actionBusy && !(i.windows && state.host.windowsProblem),
-          i.windows ? state.host.windowsProblem : '请检查宿主机',
+          !state.host.problem && !actionBusy && !(i.windows && windowsBlock()),
+          i.windows ? windowsBlock() : '请检查宿主机',
         ),
         enabled(
           mutate(button('delete-media', '删除', 'trash', 'btn compact danger', i.id)),
@@ -2311,13 +2742,11 @@ function mediaLibrary() {
       ),
     );
   });
-  const microsoft = link(
-    'https://www.microsoft.com/software-download/windows11arm64',
-    'text-link',
-    '微软官方 Windows 11 Arm64',
-  );
-  microsoft.target = '_blank';
-  microsoft.rel = 'noopener noreferrer';
+  const microsoft = state.host.arch === 'arm64'
+    ? official('https://www.microsoft.com/software-download/windows11arm64', '微软官方 Windows 11 Arm64')
+    : state.host.arch === 'amd64'
+    ? official('https://www.microsoft.com/software-download/windows11', '微软官方 Windows 11 x64')
+    : null;
   const cli = el(
     'details',
     'import-cli',
@@ -2328,10 +2757,12 @@ function mediaLibrary() {
   return el(
     'section',
     'iso-library',
-    title('ISO 安装盘'),
-    sub('要使用图形桌面，请自备 ' + state.host.arch + ' 架构的桌面系统 ISO，导入后按安装程序提示操作。'),
+    el('h3', '', 'Windows 与 ISO 安装盘'),
+    sub('请自备 ' + state.host.arch + ' 架构的安装盘，导入后在「桌面」中手动安装系统。'),
     drop,
+    windowsMode() && note(windowsMode()),
     state.host.windowsProblem && note('Windows 依赖未就绪。' + state.host.windowsProblem),
+    secureBootCard(),
     items.length ? div('list', ...items) : null,
     cli,
     div(
@@ -2340,16 +2771,20 @@ function mediaLibrary() {
       div(
         '',
         sub('Windows 支持仍在实验中，不保证 3D 加速。请自行准备合法安装介质和许可证。'),
-        state.host.arch === 'arm64' && microsoft,
+        microsoft,
       ),
     ),
   );
 }
-function selectMedia(file, vm = null) {
+function selectMedia(file, vm = null, image = null) {
   if (!file || actionBusy || dialog.open) return;
   if (vm && (vm.status !== 'stopped' || vm.payloadBytes > 0 || !vm.desktop)) return;
-  const valid = vm ? /\.zip$/i.test(file.name) : /\.iso$/i.test(file.name);
-  if (!valid || !file.size || file.size > (vm ? 2 : 12) * 1024 ** 3) {
+  if (image && (!usableImage(image.id) || imageInFlight(image) || file.size !== image.size)) {
+    toast('请选择指定版本的完整 QCOW2 文件，长度应为 ' + format(image.size) + ' 字节。', true);
+    return;
+  }
+  const valid = image ? true : vm ? /\.zip$/i.test(file.name) : /\.iso$/i.test(file.name);
+  if (!valid || !file.size || (!image && file.size > (vm ? 2 : 12) * 1024 ** 3)) {
     toast(vm ? '请选择不超过 2 GiB 的有效 .zip 文件。' : '请选择不超过 12 GiB 的有效 .iso 文件。', true);
     return;
   }
@@ -2364,7 +2799,9 @@ function selectMedia(file, vm = null) {
   const info = span('muted', '准备导入');
   const meter = div('progress', info, progress);
   meter.hidden = true;
-  const windowsHelp = note('请使用与本机架构相同的 Windows ISO。兼容性为实验性，不提供许可证或 3D 加速保证。');
+  const windowsHelp = note(
+    windowsMode() + '请使用与本机架构相同的 Windows ISO。兼容性为实验性，不提供许可证或 3D 加速保证。',
+  );
   windowsHelp.hidden = !win.checked;
   win.onchange = () => {
     windowsHelp.hidden = !win.checked;
@@ -2376,79 +2813,95 @@ function selectMedia(file, vm = null) {
       div('glyph', icon('cd')),
       div('row-title', el('strong', '', file.name), span('muted', bytes(file.size))),
     ),
-    vm
+    image
+      ? sub('将导入 ' + image.name + '。服务会严格校验文件长度和预置 SHA-256，不匹配时不使用该文件。')
+      : vm
       ? sub('将为「' + vm.name + '」挂载只读光盘。开机后，从 MEADOW 复制 BUILD.ZIP 到系统盘，解压后手动运行。')
       : sub('确认安装盘适用于 ' + state.host.arch + '。文件只写入运行 MeadowVM 的本机。'),
-    !vm && el('label', 'consent', win, '这是 Windows 安装盘'),
-    !vm && windowsHelp,
+    !vm && !image && el('label', 'consent', win, '这是 Windows 安装盘'),
+    !vm && !image && windowsHelp,
     meter,
   );
-  showForm(vm ? '挂载游戏测试包' : '导入 ISO', content, vm ? '挂载到主机' : '导入到本机', () => {
-    if (vm && (getVM(vm.id)?.status !== 'stopped' || getVM(vm.id)?.payloadBytes > 0)) {
-      formError('请先关机并移除原测试包。');
-      return;
-    }
-    if (!state?.csrf || !connected) {
-      formError('等待服务恢复连接后重试。');
-      return;
-    }
-    const req = new XMLHttpRequest();
-    const submit = dialog.querySelector('[type=submit]'),
-      cancel = dialog.querySelector('.modal-foot [data-action=cancel]');
-    const close = dialog.querySelector('.modal-head [data-action=cancel]');
-    const requestPath = vm
-      ? apiVM(vm) + '/payload'
-      : '/api/media?name=' + encoded(file.name) + '&windows=' + String(win.checked);
-    req.open('POST', requestPath);
-    req.setRequestHeader('Content-Type', 'application/octet-stream');
-    req.setRequestHeader('Authorization', 'Bearer ' + accessToken);
-    req.setRequestHeader('X-MeadowVM-CSRF', state.csrf);
-    req.responseType = 'json';
-    formError('');
-    actionBusy = true;
-    submit.disabled = true;
-    win.disabled = true;
-    close.disabled = true;
-    cancel.textContent = '取消导入';
-    cancel.onclick = (e) => {
-      e.stopPropagation();
-      req.abort();
-    };
-    meter.hidden = false;
-    req.upload.onprogress = (e) => {
-      progress.value = e.loaded;
-      info.textContent = e.loaded >= file.size
-        ? '正在校验并保存…'
-        : '导入中 · ' + bytes(e.loaded) + ' / ' + bytes(file.size);
-    };
-    req.onloadend = async () => {
-      actionBusy = false;
-      if (req.status === 401) {
-        logout();
+  showForm(
+    image ? '导入本地镜像' : vm ? '挂载游戏测试包' : '导入 ISO',
+    content,
+    vm ? '挂载到主机' : '导入到本机',
+    () => {
+      if (vm && (getVM(vm.id)?.status !== 'stopped' || getVM(vm.id)?.payloadBytes > 0)) {
+        formError('请先关机并移除原测试包。');
         return;
       }
-      if (!dialog.open) return;
-      if (req.status >= 200 && req.status < 300 && (vm ? req.response?.ok : req.response?.id)) {
-        dialog.close();
-        toast(vm ? '已挂载测试包。开机后查看 MEADOW 光盘。' : '已导入本机，选择「安装系统」继续。');
-        if (pollTask) await pollTask;
-        await refresh();
+      if (!state?.csrf || !connected) {
+        formError('等待服务恢复连接后重试。');
         return;
       }
-      win.disabled = false;
-      submit.disabled = false;
-      close.disabled = false;
-      cancel.textContent = '取消';
-      cancel.onclick = null;
-      meter.hidden = true;
-      progress.value = 0;
-      formError(
-        req.response?.error ||
-          (req.status ? '导入失败（HTTP ' + req.status + '）' : '导入已取消或本机连接中断。'),
-      );
-    };
-    req.send(file);
-  }, { focus: vm ? null : win });
+      const req = new XMLHttpRequest();
+      const submit = dialog.querySelector('[type=submit]'),
+        cancel = dialog.querySelector('.modal-foot [data-action=cancel]');
+      const close = dialog.querySelector('.modal-head [data-action=cancel]');
+      const requestPath = image
+        ? '/api/images/' + encoded(image.id) + '/import'
+        : vm
+        ? apiVM(vm) + '/payload'
+        : '/api/media?name=' + encoded(file.name) + '&windows=' + String(win.checked);
+      req.open('POST', requestPath);
+      req.setRequestHeader('Content-Type', 'application/octet-stream');
+      req.setRequestHeader('Authorization', 'Bearer ' + accessToken);
+      req.setRequestHeader('X-MeadowVM-CSRF', state.csrf);
+      req.responseType = 'json';
+      formError('');
+      actionBusy = true;
+      submit.disabled = true;
+      win.disabled = true;
+      close.disabled = true;
+      cancel.textContent = '取消导入';
+      cancel.onclick = (e) => {
+        e.stopPropagation();
+        req.abort();
+      };
+      meter.hidden = false;
+      req.upload.onprogress = (e) => {
+        progress.value = e.loaded;
+        info.textContent = e.loaded >= file.size
+          ? '正在校验并保存…'
+          : '导入中 · ' + bytes(e.loaded) + ' / ' + bytes(file.size);
+      };
+      req.onloadend = async () => {
+        actionBusy = false;
+        if (req.status === 401) {
+          logout();
+          return;
+        }
+        if (!dialog.open) return;
+        if (req.status >= 200 && req.status < 300 && ((vm || image) ? req.response?.ok : req.response?.id)) {
+          dialog.close();
+          toast(
+            image
+              ? '已提交镜像文件，请查看校验结果。'
+              : vm
+              ? '已挂载测试包。开机后查看 MEADOW 光盘。'
+              : '已导入本机，选择「安装系统」继续。',
+          );
+          if (pollTask) await pollTask;
+          await refresh();
+          return;
+        }
+        win.disabled = false;
+        submit.disabled = false;
+        close.disabled = false;
+        cancel.textContent = '取消';
+        cancel.onclick = null;
+        meter.hidden = true;
+        progress.value = 0;
+        formError(
+          req.response?.error ||
+            (req.status ? '导入失败（HTTP ' + req.status + '）' : '导入已取消或本机连接中断。'),
+        );
+      };
+      req.send(file);
+    },
+    { focus: vm || image ? null : win },
+  );
 }
 function gamePayload(v) {
   const attached = v.payloadBytes > 0;

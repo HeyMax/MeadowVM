@@ -38,3 +38,7 @@ iso-download.conf
 Thumbs.db
 /meadowvm
 /meadow-connect
+
+*.gguf
+*.ipsw
+*.sparseimage

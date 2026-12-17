@@ -64,6 +64,8 @@ func usage() {
   meadowvm payload NAME BUILD.zip | unmount-payload NAME | eject NAME
   meadowvm start|stop|restart|force-stop|log|ssh NAME
   meadowvm images | backups | volumes | events
+  meadowvm image download|verify ID
+  meadowvm image import ID FILE | image remove ID --yes
   meadowvm wait NAME [SECONDS]    等待 SSH 实际登录成功
   meadowvm backup NAME LABEL
   meadowvm recover BACKUP_ID
@@ -132,6 +134,8 @@ func run(args []string) error {
 			return errors.New("meadowvm import FILE.iso [--windows]")
 		}
 		return cl.file("/api/media", args[1], len(args) == 3, false)
+	case "image":
+		return cl.imageAction(args[1:], state.Images)
 	case "images":
 		printJSON(state.Images)
 		return nil
@@ -193,6 +197,12 @@ func run(args []string) error {
 			}
 		}
 		args = pos
+		for _, im := range state.Images {
+			if im.ID == r.ImageID {
+				r.MemoryMiB = max(r.MemoryMiB, im.MinMemoryMiB)
+				r.DiskGiB = max(r.DiskGiB, im.MinDiskGiB)
+			}
+		}
 		for _, im := range state.Media {
 			if im.ID == r.ImageID {
 				r.Desktop = true
@@ -503,6 +513,7 @@ func serve() error {
 	defer local.Close()
 	ep := endpoint{l.Addr().String(), cloud.Token(32)}
 	api := control.New(m, ep.Host, ep.Key)
+	defer api.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	admin := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

@@ -42,7 +42,7 @@ func Open(dir string) (*Manager, error) {
 	m := &Manager{dir: dir, host: Inspect(dir), lock: lock, items: map[string]*Instance{}, catalog: map[string]images.Image{}, images: map[string]*Image{}, flights: map[string]*flight{}, ctx: ctx, cancel: cancel}
 	for _, img := range images.Catalog() {
 		m.catalog[img.ID] = img
-		m.images[img.ID] = &Image{MinDiskGiB: minimumSize(img.ID), ID: img.ID, Name: img.Name, Arch: img.Arch, User: img.User, Size: img.Size, Status: "missing"}
+		m.images[img.ID] = &Image{Family: img.Family, Support: img.Support, Source: img.Source, Published: img.Published, MinMemoryMiB: img.MinMemoryMiB, Deprecated: img.Deprecated, MinDiskGiB: minimumSize(img.ID), ID: img.ID, Name: img.Name, Arch: img.Arch, User: img.User, Size: img.Size, Status: "missing"}
 	}
 	m.upload = make(chan struct{}, 1)
 	if err := m.loadMedia(); err != nil {
@@ -158,7 +158,13 @@ func (m *Manager) State() State {
 	state := State{Media: m.mediaList(), Backups: m.backupList(), Volumes: m.volumeList(), Host: m.host, Instances: []Instance{}, Images: []Image{}}
 	state.Host.FreeDiskGiB = free(m.dir)
 	for _, im := range images.Catalog() {
-		state.Images = append(state.Images, *m.images[im.ID])
+		x := *m.images[im.ID]
+		x.References = m.references(im.ID)
+		if f, err := os.Lstat(images.Path(m.imageDir(), im)); err == nil && f.Mode().IsRegular() {
+			x.Cached = true
+			x.CachedBytes = f.Size()
+		}
+		state.Images = append(state.Images, x)
 	}
 	for _, v := range m.items {
 		x := *v
@@ -262,7 +268,15 @@ func (m *Manager) downloadLocked(id string) *flight {
 	f := &flight{done: make(chan struct{})}
 	m.flights[id] = f
 	im := m.images[id]
-	im.Status = "downloading"
+	p := m.catalog[id]
+	_, statErr := os.Lstat(images.Path(m.imageDir(), p))
+	verify := !os.IsNotExist(statErr)
+	if verify {
+		im.Status = "verifying"
+	} else {
+		im.Status = "downloading"
+	}
+	im.VerifiedAt = nil
 	im.Error = ""
 	im.Downloaded = 0
 	m.wg.Add(1)
@@ -270,14 +284,20 @@ func (m *Manager) downloadLocked(id string) *flight {
 		defer m.wg.Done()
 		ctx, cancel := context.WithTimeout(m.ctx, 40*time.Minute)
 		defer cancel()
-		_, err := images.Ensure(ctx, m.imageDir(), m.catalog[id], func(n, total int64) {
+		progress := func(n, total int64) {
 			m.mu.Lock()
 			defer m.mu.Unlock()
 			im.Downloaded = n
 			if total > 0 {
 				im.Size = total
 			}
-		})
+		}
+		var err error
+		if verify {
+			err = m.checkCache(ctx, p, progress)
+		} else {
+			_, err = images.Ensure(ctx, m.imageDir(), p, progress)
+		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
 		if err != nil {
@@ -285,6 +305,8 @@ func (m *Manager) downloadLocked(id string) *flight {
 			im.Error = err.Error()
 		} else {
 			im.Status = "ready"
+			now := time.Now().UTC()
+			im.VerifiedAt = &now
 			im.Downloaded = im.Size
 		}
 		m.audit("image", id, im.Status)
@@ -308,8 +330,11 @@ func (m *Manager) Download(id string) error {
 func (m *Manager) ensure(id string) error {
 	m.mu.Lock()
 	if m.images[id].Status == "ready" {
-		m.mu.Unlock()
-		return nil
+		p := m.catalog[id]
+		if st, err := os.Lstat(images.Path(m.imageDir(), p)); err == nil && st.Mode().IsRegular() && st.Size() == p.Size && m.images[id].VerifiedAt != nil && !st.ModTime().After(*m.images[id].VerifiedAt) {
+			m.mu.Unlock()
+			return nil
+		}
 	}
 	f := m.downloadLocked(id)
 	m.mu.Unlock()

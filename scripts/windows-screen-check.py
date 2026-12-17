@@ -4,7 +4,7 @@ This test does NOT install an operating system or accept any agreement.
 import os,pathlib,time,secrets,subprocess,json
 from playwright.sync_api import sync_playwright,expect
 root=pathlib.Path(__file__).resolve().parents[1]
-lab=root/'.local'
+lab=root/'.local/preview3'
 assert lab.is_dir() and not lab.is_symlink()
 os.environ.update(MEADOWVM_HOME=str(lab),MEADOWVM_NO_BROWSER="1")
 def cli(*args):
@@ -24,6 +24,7 @@ with sync_playwright() as pw:
     errors=[]
     p.on('pageerror',lambda e:errors.append(str(e)))
     try:
+        assert not s["host"]["secureBootProblem"],"Prepare secure firmware first"
         p.goto(cli("url"),wait_until="networkidle")
         p.locator('#nav a[href="#images"]').click()
         p.locator(".media-row").filter(has_text=iso['name']).get_by_role('button',name='安装系统').click()
@@ -35,7 +36,7 @@ with sync_playwright() as pw:
         with p.expect_response(lambda r:r.request.method=='POST' and r.url.endswith('/api/instances')) as job:
             p.locator('dialog button[type="submit"]').click()
         v=job.value.json()
-        assert v['windows'] and v['name']==name and v['network']=='isolated' and v['mediaAttached']
+        assert v['windows'] and v['secureBoot'] and v['name']==name and v['network']=='isolated' and v['mediaAttached']
         print("New blank Windows installer",v['id'],name,flush=True)
         deadline=time.monotonic()+100
         while time.monotonic()<deadline:

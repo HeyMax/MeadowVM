@@ -97,6 +97,7 @@ func desktopTest(t *testing.T, windows bool) {
 	s.Seed = ""
 	s.Desktop = true
 	s.Windows = windows
+	s.SecureBoot = windows && os.Getenv("MEADOWVM_WINDOWS_SECURE") == "1"
 	s.ISO = filepath.Join(s.Dir, "removable.iso")
 	s.Payload = filepath.Join(s.Dir, "payload.iso")
 	if err := os.WriteFile(s.Payload, make([]byte, 1<<20), 0400); err != nil {
@@ -261,7 +262,11 @@ func desktopTest(t *testing.T, windows bool) {
 		t.Fatal(err, string(data))
 	}
 	if runtime.GOARCH == "arm64" || windows {
-		if err = regular(filepath.Join(s.Dir, "uefi-vars.fd")); err != nil {
+		vars := "uefi-vars.fd"
+		if s.SecureBoot {
+			vars = secureVars
+		}
+		if err = regular(filepath.Join(s.Dir, vars)); err != nil {
 			t.Fatal(err)
 		}
 	}

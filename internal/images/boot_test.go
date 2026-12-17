@@ -35,7 +35,28 @@ func TestDebianSeed(t *testing.T) {
 	if arch != "amd64" && !(arch == "arm64" && runtime.GOOS == "darwin" && runtime.GOARCH == "arm64") {
 		t.Skip("supported here: x86_64 TCG and native Apple Silicon")
 	}
-	bootGuest(t, dir, debian(arch))
+	bootGuest(t, dir, catalog(arch)[1])
+}
+
+func TestCatalogGuest(t *testing.T) {
+	dir, id := os.Getenv("MEADOWVM_GUEST_IMAGE_DIR"), os.Getenv("MEADOWVM_GUEST_IMAGE")
+	if dir == "" || id == "" {
+		t.Skip("set MEADOWVM_GUEST_IMAGE and MEADOWVM_GUEST_IMAGE_DIR")
+	}
+	arch := os.Getenv("MEADOWVM_GUEST_ARCH")
+	if arch == "" {
+		arch = runtime.GOARCH
+	}
+	if arch == "arm64" && (runtime.GOOS != "darwin" || runtime.GOARCH != "arm64") {
+		t.Skip("arm64 harness requires Apple Silicon")
+	}
+	for _, img := range catalog(arch) {
+		if img.ID == id {
+			bootGuest(t, dir, img)
+			return
+		}
+	}
+	t.Fatalf("unknown catalog item %s/%s", id, arch)
 }
 
 func bootGuest(t *testing.T, dir string, img Image) {
@@ -67,7 +88,7 @@ func bootGuest(t *testing.T, dir string, img Image) {
 	if e = Seed(filepath.Join(root, "seed.iso"), "v-test", "cloud-test", img.User, strings.TrimSpace(string(pub))); e != nil {
 		t.Fatal(e)
 	}
-	run("qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", base, "disk.qcow2", "3G")
+	run("qemu-img", "create", "-f", "qcow2", "-F", "qcow2", "-b", base, "disk.qcow2", fmt.Sprintf("%dG", max(3, img.MinDiskGiB)))
 	listener, e := net.Listen("tcp4", "127.0.0.1:0")
 	if e != nil {
 		t.Fatal(e)
@@ -78,7 +99,7 @@ func bootGuest(t *testing.T, dir string, img Image) {
 	if img.Arch == "arm64" {
 		binary, machine, accel, cpu, guestArch = "qemu-system-aarch64", "virt", "hvf", "host", "aarch64"
 	}
-	q := exec.CommandContext(ctx, binary, "-no-user-config", "-nodefaults", "-display", "none", "-monitor", "none", "-qmp", "stdio", "-machine", machine, "-accel", accel, "-cpu", cpu, "-smp", "2", "-m", "768",
+	q := exec.CommandContext(ctx, binary, "-no-user-config", "-nodefaults", "-display", "none", "-monitor", "none", "-qmp", "stdio", "-machine", machine, "-accel", accel, "-cpu", cpu, "-smp", "2", "-m", fmt.Sprint(max(768, img.MinMemoryMiB)),
 		"-serial", "file:serial.log", "-drive", "if=none,id=root,file=disk.qcow2,format=qcow2", "-device", "virtio-blk-pci,drive=root,bootindex=1", "-drive", "if=none,id=seed,file=seed.iso,format=raw,readonly=on", "-device", "virtio-blk-pci,drive=seed", "-device", "virtio-rng-pci",
 		"-netdev", "user,id=net0,restrict=on,hostfwd=tcp:127.0.0.1:"+port+"-:22", "-device", "virtio-net-pci,netdev=net0,romfile=")
 	if img.Arch == "arm64" {
@@ -115,8 +136,8 @@ func bootGuest(t *testing.T, dir string, img Image) {
 		}
 	}()
 	elevate, extra := "doas -n", "doas -n rc-status -a | grep acpid"
-	if img.User == "debian" {
-		elevate, extra = "sudo -n", "cat /etc/debian_version"
+	if img.User != "alpine" {
+		elevate, extra = "sudo -n", "grep ^PRETTY_NAME /etc/os-release"
 	}
 	guestCheck := fmt.Sprintf(`set -e
 hostname
