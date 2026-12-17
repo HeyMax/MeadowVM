@@ -1,0 +1,92 @@
+# MeadowVM
+
+**One laptop, multiple development environments.** Create a Linux desktop in your browser, boot an installer, and let a local AI client work with a specific VM. The manager runs on macOS and Linux. Windows users can try the WSL 2 launcher or connect to a Mac they are authorized to use.
+
+[Download the preview](https://github.com/HeyMax/MeadowVM/releases) · [English quick start](docs/english.md) · [安全说明](SECURITY.md) · [兼容性与测试](docs/preview.md)
+
+![MeadowVM 在 Mac 上运行的 Alpine Linux 桌面](docs/screenshots/desktop.png)
+
+一台笔记本就能放下多套开发环境。要写代码，开一台命令行服务器。要看窗口，点「创建 Linux 桌面」。要试 Windows 版游戏，导入自己的系统安装盘，再把游戏 ZIP 挂成只读光盘。应用不会把宿主目录共享给客户机。
+
+当前为 **0.2 开发预览版**，面向一名可信的本机管理员。Windows 11 ARM64 已在 Apple Silicon 上启动到简体中文安装程序。完整安装、激活、驱动、3D 和游戏性能尚未验证。没有独立显卡直通，也不承诺零延迟。
+
+## 选你的电脑
+
+| 你想做什么 | 下载包 | 第一步 |
+| --- | --- | --- |
+| Mac 上运行多套系统 | [Mac 通用版](https://github.com/HeyMax/MeadowVM/releases/download/v0.2.0-preview/MeadowVM-mac-universal.zip) | 解压后双击 MeadowVM，首次可能需要 Homebrew 安装 QEMU 和 swtpm |
+| Linux 上管理本地虚拟机 | [x86_64](https://github.com/HeyMax/MeadowVM/releases/download/v0.2.0-preview/meadowvm-linux-amd64.tar.gz) 或 [ARM64](https://github.com/HeyMax/MeadowVM/releases/download/v0.2.0-preview/meadowvm-linux-arm64.tar.gz) | 解压后执行 `./install.sh` |
+| Windows 上使用 Linux | [WSL 2 说明](desktop/windows/README.md) | 预先初始化 Ubuntu 或 Debian WSL 2，解压对应架构 ZIP 并双击 Start-MeadowVM.cmd |
+| Windows 上使用一台自己的 Mac | [MeadowVM Connect](docs/connect.md) | 双击伴侣程序，连接获授权 Mac 的当前屏幕。仍然需要真实的 Mac |
+
+Windows 两条路径提供预览包并做了分项测试，尚未在真实 Windows 主机端到端验收。下载包不包含操作系统、QEMU 或 Windows 密钥。预览版未做 Apple 公证或 Windows 发行签名，请使用可靠来源并核对摘要，或自行从源码构建。
+
+## 第一次打开
+
+![MeadowVM 初始界面](docs/screenshots/welcome.png)
+
+- **Linux 桌面**。默认创建 2 核、1.5 GiB 内存、8 GiB 稀疏系统盘的轻桌面。宿主使用 Python 3、curl、tar 和 SSH 准备 Alpine 签名软件包，虚拟机保持网络隔离。启动后可以使用终端、文件管理器和编辑器。[桌面配置](docs/linux-desktop.md)
+- **命令行服务器**。默认 1 核、1 GiB、8 GiB。也可以自定义 Alpine 或 Debian，系统就绪后用 SSH 密钥登录。
+- **Windows / ISO**。选与宿主架构匹配的正版安装盘。浏览器桌面可使用键鼠、全屏及组合键。[Windows 11 安装和限制](docs/windows.md)
+- **AI 管理**。CLI 支持启停、截图、输入和只读 ZIP 传包。运行 `meadowvm mcp` 提供默认只读的工具接口，按需单独授予管理权限和指定桌面的访问权。[AI 与游戏测试](docs/ai.md)
+
+## 命令行安装
+
+解压预编译包或在源码目录中执行以下命令。源码编译需要 Go 1.23 或更高版本。运行控制面不需要 Node.js、Docker 或外部数据库。
+
+```sh
+./install.sh
+```
+
+安装器将程序放到 `~/.local/bin/meadowvm`，在 macOS 使用已有 Homebrew、在 Debian / Ubuntu 使用 apt 补齐虚拟化依赖。普通用户运行服务。其他发行版请自行预装 QEMU、qemu-img、UEFI 固件、OpenSSH 客户端及所需的可选组件。
+
+- 在「新建云主机」中选择「命令行服务器」，创建并启动。首次需要下载镜像，可在「镜像库」查看进度。离线环境见[镜像指引](docs/images.md)。
+- 「等待 SSH」表示虚拟机已启动但尚未通过登录验证。通过后点「SSH 连接」复制命令，或运行 `~/.local/bin/meadowvm ssh cloud-1`。Alpine 里用 `doas`，Debian 里用 `sudo`。
+- 默认隔离网络，虚拟机不能出站。下载软件前，关机后在「编辑规格与网络」中选择 NAT 并了解风险。给自己的 Web 服务添加本机 TCP 端口映射即可在宿主浏览器访问。
+- 在「云盘」中新建和挂载独立空盘，操作时先关机。MeadowVM不会替你格式化磁盘。扩容后仍要在客机内按所选文件系统扩展分区和文件系统。
+- 关机后可以创建系统盘快照。恢复快照会覆盖当前系统盘。需要独立副本时创建「备份」，备份含 SSH 私钥，不含数据云盘。还原到原身份仅限原主机已删除、同名主机不存在的情况。不要为验证备份而删除唯一一份重要数据。
+
+## 终端与远程使用
+
+将 `~/.local/bin` 放到 PATH 后可直接用以下命令。
+
+```sh
+meadowvm doctor
+meadowvm up
+meadowvm create devbox 1 1024 8
+meadowvm wait devbox 180
+meadowvm ls
+meadowvm ssh devbox
+meadowvm stop devbox
+# 等待 meadowvm ls 显示 stopped 后再创建快照
+meadowvm snapshot devbox 初始环境
+meadowvm status
+```
+
+使用 `meadowvm images` 获取可用镜像 ID。创建时可以追加 `--image ID`。`meadowvm backup devbox 第一份备份` 创建关机备份，`meadowvm backups` 查看状态。仅当原实例不存在时，才可用 `meadowvm recover BACKUP_ID` 还原。等待备份状态为 ready 后再做后续操作。
+
+`meadowvm open` 会重新打开控制台，`meadowvm url` 输出两分钟内有效的一次性本机链接。不要将链接贴到公共频道。服务默认监听 `127.0.0.1:17942`。无桌面 Linux 可先用 `ssh -NT -L 17942:127.0.0.1:17942 user@host` 建立加密隧道，再在服务器运行 `meadowvm url`，到本地浏览器打开。页面内的客户机 SSH 命令应在宿主机运行。
+
+`meadowvm down` 仅停止控制面，运行中的虚拟机会继续占用资源。要释放资源，先逐台正常关机并确认状态，再停服务。控制面重启会按磁盘目录、QMP 身份和实际 SSH 状态重新接管。卸载前先备份数据，确保没有运行中的实例，退出服务后移走应用、命令行程序及同目录的 `.meadowvm-managed`。默认数据保留在 `~/.meadowvm`。移动数据目录可能破坏差量盘的绝对路径引用。
+
+| 配置 | 用途 |
+| --- | --- |
+| `MEADOWVM_HOME` | 启动前指定绝对数据目录，必须由自己独占、权限 0700 |
+| `MEADOWVM_PORT` | 本机端口，默认 17942，0 为自动分配 |
+| `MEADOWVM_NO_BROWSER=1` | 只打印一次性链接，不启动浏览器 |
+| `MEADOWVM_ACCEL=tcg` | 强制软件模拟，适合兼容性试验，速度通常较慢 |
+| `MEADOWVM_FIRMWARE` | 指定本机 ARM64 UEFI 固件 |
+| `MEADOWVM_INSTALL_ONLY=1` | 安装 CLI 后暂不启动，方便升级 |
+
+## 开发和验证
+
+```sh
+go build -trimpath -o .build/meadowvm ./cmd/meadowvm
+go test -race ./...
+go vet ./...
+./scripts/package.sh
+```
+
+使用 release 包时不需要本地 Go。构建包依赖 shasum、tar、zip，macOS 应用另需 Xcode 命令行工具。打包脚本复制程序、安装器、说明、许可和桌面组件对应源码。不会分发镜像、SSH 私钥或真实虚拟机。QEMU 和操作系统镜像由各自上游提供，受各自许可证约束。MeadowVM 自有代码使用 [MIT 许可](LICENSE)，图形控制台含 [noVNC 等第三方组件](web/vendor-licenses/README.md)，各自许可随包提供。
+
+[安全边界](SECURITY.md) · [验证记录](docs/verification.md) · [Linux ARM64 验证方法](docs/linux-test.md) · [API](docs/api.md) · [能力对照与缺口](docs/platform.md) · [界面回归](web/tests/README.md)

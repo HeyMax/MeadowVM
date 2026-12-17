@@ -1,0 +1,305 @@
+package cloud
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"meadowvm/internal/images"
+	"meadowvm/internal/vm"
+)
+
+// Admission is serialized with state transitions. Reserve capacity before starting any job.
+func (m *Manager) admit(r Request, except string) error {
+	if m.host.Problem != "" {
+		return errors.New(m.host.Problem)
+	}
+	if m.host.MemoryMiB == 0 {
+		return errors.New("无法读取物理内存容量")
+	}
+	mem, cpus := r.MemoryMiB, r.CPUs
+	for _, v := range m.items {
+		if v.ID == except || v.Status == "stopped" {
+			continue
+		}
+		mem += v.MemoryMiB
+		cpus += v.CPUs
+	}
+	if mem > m.host.MemoryMiB*3/4 {
+		return errors.New("内存配额不足，至少为宿主机保留 25%")
+	}
+	if cpus > m.host.CPUs*2 {
+		return errors.New("运行中云主机的总核数不能超过主机逻辑核数的两倍")
+	}
+	if free(m.dir) < 2 {
+		return errors.New("宿主机可用磁盘不足 2 GiB")
+	}
+	return nil
+}
+func (m *Manager) Create(r Request) (Instance, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r.Workstation {
+		r.Desktop = true
+	}
+	if err := m.validate(r); err != nil {
+		return Instance{}, err
+	}
+	for _, v := range m.items {
+		if v.Name == r.Name {
+			return Instance{}, errors.New("此名称已存在")
+		}
+	}
+	if err := m.admit(r, ""); err != nil {
+		return Instance{}, err
+	}
+	media, isISO := m.media[r.ImageID]
+	if mediaID.MatchString(r.ImageID) && !isISO {
+		return Instance{}, ErrMissing
+	}
+	if isISO {
+		r.Desktop = true
+	}
+	if media.Windows && (r.MemoryMiB < 4096 || r.DiskGiB < 64 || r.CPUs < 2) {
+		return Instance{}, errors.New("Windows 11 至少需要 2 核、4096 MiB 内存、64 GiB 系统盘")
+	}
+	if media.Windows {
+		if _, e := exec.LookPath("swtpm"); e != nil {
+			return Instance{}, errors.New("需先安装 swtpm 软件 TPM，详见安装指南")
+		}
+	}
+	port, err := m.port()
+	if err != nil {
+		return Instance{}, err
+	}
+	v := &Instance{ISO: isISO, MediaAttached: isISO, Windows: media.Windows, Network: "isolated", Ports: []vm.Port{}, ID: "v-" + Token(6), Request: r, CreatedAt: time.Now().UTC(), SSHPort: port, Snapshots: []Snapshot{}, Status: "creating"}
+	if r.Workstation {
+		v.Setup = "waiting"
+		v.SetupMessage = "正在准备 Linux 系统"
+	}
+	if err := os.Mkdir(m.vmDir(v.ID), 0700); err != nil {
+		return Instance{}, err
+	}
+	if err = m.save(v); err != nil {
+		_ = os.RemoveAll(m.vmDir(v.ID))
+		return Instance{}, err
+	}
+	m.items[v.ID] = v
+	m.queue(v, "create", Snapshot{})
+	return *v, nil
+}
+func (m *Manager) Action(id, op string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := m.items[id]
+	if v == nil {
+		return ErrMissing
+	}
+	if v.Setup == "installing" && op != "force-stop" {
+		return errors.New("正在安装桌面，请稍候")
+	}
+	if transient(v.Status) {
+		return errors.New("有操作正在进行，请稍后再试")
+	}
+	s := m.spec(*v)
+	live, err := vm.State(s)
+	if err != nil {
+		return err
+	}
+	switch op {
+	case "start":
+		if live {
+			return errors.New("云主机已在运行")
+		}
+		if err = m.admit(v.Request, id); err != nil {
+			return err
+		}
+		v.Status = "starting"
+	case "stop", "restart", "force-stop":
+		if !live {
+			return errors.New("云主机未运行")
+		}
+		v.Status = "stopping"
+	case "delete":
+		if len(m.attached(id)) > 0 {
+			return errors.New("请先卸载所有数据盘")
+		}
+		if live {
+			return errors.New("请先关闭云主机再删除")
+		}
+		// Move only the verified instance directory out of the inventory atomically.
+		staged := filepath.Join(m.dir, ".deleted-"+v.ID+"-"+Token(4))
+		if err = os.Rename(s.Dir, staged); err != nil {
+			return err
+		}
+		delete(m.items, id)
+		_ = os.Remove(filepath.Join(m.dir, "setup-"+id+".log"))
+		err = os.RemoveAll(staged)
+		if err != nil {
+			m.audit(op, id, "cleanup-failed")
+			return err
+		}
+		m.audit(op, id, "ok")
+		return nil
+	default:
+		return ErrMissing
+	}
+	m.queue(v, op, Snapshot{})
+	return nil
+}
+func (m *Manager) Snapshot(id, op, value string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	v := m.items[id]
+	if v == nil {
+		return ErrMissing
+	}
+	if v.Windows {
+		return errors.New("Windows 系统盘、固件和 TPM 必须一起保护，当前不支持单盘快照")
+	}
+	if v.Status != "stopped" {
+		return errors.New("冷快照需要先关机")
+	}
+	var snap Snapshot
+	if op == "create" {
+		name := strings.TrimSpace(value)
+		if !snapName.MatchString(name) {
+			return errors.New("快照名称无效")
+		}
+		for _, x := range v.Snapshots {
+			if x.Name == name {
+				return errors.New("已有同名快照")
+			}
+		}
+		snap = Snapshot{ID: "s-" + Token(6), Name: name, CreatedAt: time.Now().UTC()}
+	} else if op == "delete" || op == "restore" {
+		for _, x := range v.Snapshots {
+			if x.ID == value {
+				snap = x
+			}
+		}
+		if snap.ID == "" {
+			return ErrMissing
+		}
+	} else {
+		return ErrMissing
+	}
+	v.Status = "snapshotting"
+	m.queue(v, "snapshot-"+op, snap)
+	return nil
+}
+func (m *Manager) boot(ctx context.Context, v Instance) error {
+	if v.ISO {
+		return m.bootISO(ctx, v, m.spec(v))
+	}
+	if !v.Standalone {
+		if err := m.ensure(v.ImageID); err != nil {
+			return err
+		}
+	}
+	s := m.spec(v)
+	live, err := vm.State(s)
+	if err != nil {
+		return err
+	}
+	if live {
+		return errors.New("云主机已启动")
+	}
+	priv := filepath.Join(s.Dir, "id_ed25519")
+	if _, err = os.Lstat(vm.DiskPath(s)); errors.Is(err, os.ErrNotExist) {
+		if v.Standalone {
+			return errors.New("还原系统盘缺失，已停止启动")
+		}
+		if _, err = os.Lstat(priv); errors.Is(err, os.ErrNotExist) {
+			if out, e := exec.CommandContext(ctx, "ssh-keygen", "-q", "-t", "ed25519", "-f", priv, "-C", "meadowvm-"+v.ID, "-N", "").CombinedOutput(); e != nil {
+				return fmt.Errorf("SSH 密钥创建失败: %w %s", e, out)
+			}
+		}
+		pub, err := os.ReadFile(priv + ".pub")
+		if err != nil {
+			return err
+		}
+		if err = images.Seed(s.Seed, v.ID, v.Name, m.catalog[v.ImageID].User, strings.TrimSpace(string(pub))); err != nil {
+			return err
+		}
+		if err = vm.CreateDisk(ctx, s); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	}
+	if _, err = os.Stat(priv); err != nil {
+		return err
+	}
+	return vm.Start(ctx, s)
+}
+func (m *Manager) queue(v *Instance, op string, snap Snapshot) {
+	v.Ready = false
+	v.Error = ""
+	v.epoch++
+	item := *v
+	item.disks = m.attached(v.ID)
+	m.audit(op, item.ID, "started")
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		ctx, cancel := context.WithTimeout(m.ctx, 42*time.Minute)
+		defer cancel()
+		s := m.spec(item)
+		var err error
+		switch op {
+		case "create", "start":
+			err = m.boot(ctx, item)
+		case "stop", "force-stop", "restart":
+			err = vm.Stop(ctx, s, op == "force-stop")
+			if err == nil && op == "restart" {
+				err = m.boot(ctx, item)
+			}
+		default:
+			action := strings.TrimPrefix(op, "snapshot-")
+			err = vm.Snapshot(ctx, s, action, snap.ID)
+		}
+		live, stateErr := vm.State(s)
+		if err == nil {
+			err = stateErr
+		}
+		if err == nil && (op == "create" || op == "start" || op == "restart") && !live {
+			err = errors.New("虚拟机启动后已退出，请检查日志")
+		}
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if err == nil && op == "snapshot-create" {
+			v.Snapshots = append(v.Snapshots, snap)
+		}
+		if err == nil && op == "snapshot-delete" {
+			for i, x := range v.Snapshots {
+				if x.ID == snap.ID {
+					v.Snapshots = append(v.Snapshots[:i], v.Snapshots[i+1:]...)
+					break
+				}
+			}
+		}
+		v.Status = "stopped"
+		if live {
+			v.Status = "running"
+			v.Ready = v.ISO
+		} else if stateErr != nil || (err != nil && !strings.HasPrefix(op, "snapshot-")) {
+			v.Status = "error"
+		}
+		outcome := "ok"
+		if err != nil {
+			v.Error = err.Error()
+			outcome = "failed"
+		}
+		if e := m.save(v); e != nil {
+			v.Error = "元数据写入失败：" + e.Error()
+			outcome = "failed"
+		}
+		m.audit(op, item.ID, outcome)
+	}()
+}

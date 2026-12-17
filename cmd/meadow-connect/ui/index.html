@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <meta name="referrer" content="no-referrer">
+  <title>MeadowVM Connect</title>
+  <script src="/app.js"></script>
+  <script defer src="/viewer.js"></script>
+  <link rel="icon" href="/mark.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+  <symbol id="host-icon" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="14" rx="2.5"/><path d="M8 21h8m-4-3.5V21"/></symbol>
+  <symbol id="user-icon" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a8 6 0 0 1 16 0v1"/></symbol>
+  <symbol id="secure" viewBox="0 0 24 24"><path d="m12 2 8 3v6q0 7-8 11-8-4-8-11V5l8-3Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 1.5M12 17h.1"/></symbol>
+  <symbol id="full" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5M4 15v5h5m6 0h5v-5"/></symbol>
+  <symbol id="retry" viewBox="0 0 24 24"><path d="M20.5 10a8.5 8.5 0 1 0-1.5 7m1.5-12v5h-5"/></symbol>
+  <symbol id="power" viewBox="0 0 24 24"><path d="M12 3v9m-5-6a8.5 8.5 0 1 0 10 0"/></symbol>
+</svg>
+<div id="setup">
+  <header>
+    <div class="brand"><img src="/mark.svg" alt="" width="34" height="34">MeadowVM <span>Connect</span></div>
+    <button id="show-help" type="button" class="quiet"><svg class="icon"><use href="#help"/></svg>连接帮助</button>
+  </header>
+  <main>
+    <aside>
+      <svg class="illustration" viewBox="0 0 396 195" aria-hidden="true" fill="none" stroke-linejoin="round" stroke-linecap="round">
+        <defs>
+          <linearGradient id="horizon" x1="0" y1="0" x2="0.17" y2="1"><stop stop-color="#6accca"/><stop offset="1" stop-color="#e7fbdc"/></linearGradient>
+          <clipPath id="land"><rect x="174" y="23" width="189" height="113" rx="7"/></clipPath>
+        </defs>
+        <ellipse cx="199" cy="174" rx="182" ry="7" fill="currentColor" opacity=".07"/>
+        <circle cx="115" cy="65" r="55" fill="#88cdaa" opacity=".15"/>
+        <g stroke="currentColor" stroke-width="1.7">
+          <path d="M254 149q0 15-11 20v4h51v-4q-11-5-11-20Z" fill="var(--frame)"/>
+          <path d="M245 169h47" opacity=".25"/>
+          <rect x="166" y="15" width="205" height="135" rx="13" fill="var(--frame)"/>
+        </g>
+        <g clip-path="url(#land)">
+          <rect x="174" y="23" width="189" height="113" fill="url(#horizon)"/>
+          <circle cx="312" cy="56" r="18" fill="#fff7b6"/>
+          <path d="M199 67c0-5 3-7 8-7 1-10 15-12 19-3 8-1 12 4 12 10Zm54-22h27q-1-5-7-5-6-12-13 0-7-1-7 5Z" fill="#fff" opacity=".85"/>
+          <path d="M162 111q74-57 132-24 30 19 99-29v97H162Z" fill="#cee99c"/>
+          <path d="M158 81q39-11 85 16c45 26 88-50 137-26v89H158Z" fill="#8bd993"/>
+          <path d="M135 135c98-27 132-76 238-42v61H135Z" fill="#51b184"/>
+          <path d="M145 90c67-13 96 27 150 30 39 1 78-36 115-37v76H145Z" fill="#19614b"/>
+          <path d="M303 84c-34 8-57 15-51 22s34 9 20 41h-26c39-30-8-31-2-41 4-10 38-20 59-22Z" fill="#edffd6"/>
+          <path d="M245 67q5-2 9 3 2-6 8-6m5-9q4 0 6 3 2-4 6-4" stroke="#387a64" stroke-width="1.5"/>
+        </g>
+        <g stroke="currentColor" stroke-width="1.6">
+          <rect x="174" y="23" width="189" height="113" rx="7" opacity=".64"/>
+          <path d="M31 136V85q0-9 9-9h135q9 0 9 9v74H31Z" fill="var(--frame)"/>
+          <rect x="38" y="83" width="139" height="72" rx="4" fill="#174a42"/>
+          <path d="M18 158h179q0 12-14 12H32q-14 0-14-12Z" fill="var(--frame)"/>
+          <path d="M93 159v3h26v-3"/>
+          <path d="M56 45h13m-6-6v12m69-18h9m-4-4v8m243 81h9m-4-4v8" opacity=".65"/>
+          <path d="M96 63c0-7 6-10 11-9 3-13 22-13 24 0 11-1 13 13 4 14h-33q-6 0-6-5Z" fill="var(--frame)" opacity=".75"/>
+        </g>
+        <g fill="#c8ecba">
+          <rect x="52" y="95" width="34" height="4" rx="2"/><rect x="92" y="95" width="13" height="4" rx="2"/>
+          <rect x="52" y="107" width="11" height="4" rx="2"/><rect x="69" y="107" width="35" height="4" rx="2"/>
+          <path d="m53 121 6 5-6 5m11 0h12" stroke="#c8ecba" stroke-width="2.5" fill="none"/>
+        </g>
+        <path d="M130 124h70q16 0 16-16v-4q0-16 16-16h28" stroke="#e8ffee" stroke-width="4" stroke-dasharray="3 7"/>
+        <circle cx="130" cy="124" r="6" fill="#c6f2b3" stroke="#175d47" stroke-width="2"/>
+        <circle cx="260" cy="88" r="6" fill="#fff" stroke="#175d47" stroke-width="2"/>
+        <circle cx="201" cy="119" r="16" fill="#effff6" stroke="#165744" stroke-width="1.5"/>
+        <path d="m195 119 4 4 8-9" stroke="#165744" stroke-width="2.6"/>
+      </svg>
+      <h2>先在 Mac 上开启两项共享</h2>
+      <p>打开「系统设置 → 通用 → 共享」。</p>
+      <ol>
+        <li><div><strong>远程登录</strong><p>允许你的 Mac 用户通过 SSH 登录。</p></div></li>
+        <li><div><strong>屏幕共享</strong><p>在电脑设置中开启 VNC 访问，并设置单独的 VNC 密码。</p></div></li>
+      </ol>
+    </aside>
+    <section class="connect">
+      <h1>连接到 Mac</h1>
+      <p>查看并操作你有权访问的 Mac 当前桌面。</p>
+      <form id="connect" autocomplete="off">
+        <label for="host">Mac 地址</label>
+        <div class="input"><svg class="icon"><use href="#host-icon"/></svg><input id="host" placeholder="例如 studio.local 或 192.168.1.20" maxlength="253" spellcheck="false" autocapitalize="off" required></div>
+        <label for="user">Mac 用户短名</label>
+        <div class="input"><svg class="icon"><use href="#user-icon"/></svg><input id="user" placeholder="例如 alex" maxlength="64" spellcheck="false" autocapitalize="off" required></div>
+        <div id="notice" role="status" hidden></div>
+        <button type="submit" id="start" class="primary"><span>连接桌面</span><svg class="icon"><use href="#arrow"/></svg></button>
+        <button type="button" id="cancel" class="secondary" hidden>取消连接</button>
+      </form>
+      <p class="hint" id="tip">首次连接时，在 Windows 伴侣终端核对主机密钥并完成 SSH 认证。网页只询问 VNC 密码。</p>
+    </section>
+  </main>
+  <footer><svg class="icon"><use href="#secure"/></svg>仅在可信网络中使用，请勿将远程登录或屏幕共享端口暴露到公网。</footer>
+</div>
+<section id="desktop" hidden>
+  <div class="toolbar">
+    <img src="/mark.svg" width="27" height="27" alt="">
+    <strong id="target"></strong>
+    <span id="status" role="status">连接中</span>
+    <div class="actions">
+      <button id="fullscreen"><svg class="icon"><use href="#full"/></svg><span>全屏</span></button>
+      <button id="reconnect"><svg class="icon"><use href="#retry"/></svg>重新连接</button>
+      <button id="disconnect"><svg class="icon"><use href="#power"/></svg>断开</button>
+    </div>
+  </div>
+  <div id="screen"></div>
+  <div id="opening" role="status">正在连接桌面…</div>
+</section>
+<dialog id="password-dialog" aria-labelledby="password-heading">
+  <h2 id="password-heading">输入 VNC 密码</h2>
+  <p id="password-target"></p>
+  <form id="password-form" autocomplete="off">
+    <label for="password">屏幕共享的独立密码</label>
+    <div class="input"><input id="password" type="password" autocomplete="off" required spellcheck="false" autofocus></div>
+    <p class="hint">请勿输入 SSH 或 Mac 账户密码。伴侣不会保存此密码。</p>
+    <div class="dialog-actions"><button type="button" class="secondary" id="deny">取消</button><button class="primary" type="submit">继续连接</button></div>
+  </form>
+</dialog>
+<dialog id="help-dialog" aria-labelledby="help-heading">
+  <h2 id="help-heading">连接帮助</h2>
+  <h3>如何找到 Mac 地址？</h3>
+  <p>在 Mac 的「系统设置 → 通用 → 共享」查看本地主机名，或在当前网络的详细信息中查看 IP 地址。地址解析失败时请改用 IP。</p>
+  <h3>在哪里完成登录？</h3>
+  <p>查看打开 MeadowVM Connect 时出现的 Windows 终端。首次连接先与 Mac 端核对指纹，再确认主机密钥并完成 SSH 认证。浏览器只接收屏幕共享的 VNC 密码。</p>
+  <h3>可以使用 Skydive 吗？</h3>
+  <p>这里显示 Mac 当前的屏幕，Mac 端也能看到你的操作。Skydive 仍需在 Mac 上可用并已授权。</p>
+  <div class="dialog-actions"><button id="dismiss-help" class="primary">知道了</button></div>
+</dialog>
+</body>
+</html>

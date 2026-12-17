@@ -1,0 +1,59 @@
+# 本机管理 API
+
+请求发送到MeadowVM启动时报告的本机 HTTP 端口。CLI 优先走独立私有 Unix 套接字。只对信任的同用户进程开放。请勿把端口映射到局域网或转发给第三方。控制台和 CLI 使用同一组资源接口。
+
+## 登录与写保护
+
+1. `meadowvm url` 创建有效期两分钟、使用一次即失效的票据。URL 片段里的 token 由页面立即移除，用 JSON POST 到 `/api/session`，字段为 `token`。
+2. 返回的 `accessToken` 在请求头中以 `Authorization: Bearer <accessToken>` 发送。有效期 12 小时，服务重启后旧会话失效。
+3. GET `/api/state` 读取 csrf。除登录外，写请求另带 `X-MeadowVM-CSRF` 与 `Content-Type: application/json`。没有参数时发送 `{}`。不要记录登录地址、凭据或完整状态。
+4. 返回 202 表示已受理，继续读状态确认实际结果。401 重新登录，403 核对来源和 CSRF，409 检查资源状态或参数，错误信息在 `error` 字段。实例的 `ready=true` 表示最近一次实际 SSH 登录成功，停止后会清除。
+
+| 方法和路径 | 参数或行为 |
+| --- | --- |
+| GET /api/state | host、images、instances、volumes、backups 和 csrf |
+| GET /api/events | 最近 200 条本地事件，新到旧 |
+| POST /api/images/{id}/download | 下载并校验目录内的官方镜像 |
+| POST /api/instances | name、imageId、cpus、memoryMiB、diskGiB |
+| GET /api/instances/{id}/log | 最近 64 KiB 串口输出，按不可信文本展示 |
+| POST /api/instances/{id}/start | 启动 |
+| POST /api/instances/{id}/stop | 请求正常关机，超时不自动断电 |
+| POST /api/instances/{id}/force-stop | 强制断电，可能损坏客机数据 |
+| POST /api/instances/{id}/restart | 关机成功后重新启动 |
+| PATCH /api/instances/{id} | 关机编辑 cpus、memoryMiB、network、ports，四项一起提供 |
+| DELETE /api/instances/{id} | 需先关机且卸载全部云盘，连同系统盘、快照、密钥一起删除 |
+| POST /api/instances/{id}/snapshots | name，创建冷快照 |
+| POST /api/instances/{id}/snapshots/{sid}/restore | 回滚系统盘 |
+| DELETE /api/instances/{id}/snapshots/{sid} | 删除快照 |
+| POST /api/volumes | name、sizeGiB，1–512 GiB |
+| POST /api/volumes/{id}/attach | instanceId，每台关机实例最多 4 块独立盘 |
+| POST /api/volumes/{id}/detach | 离线卸载 |
+| POST /api/volumes/{id}/resize | sizeGiB，未挂载，只能增加 |
+| DELETE /api/volumes/{id} | 删除未挂载盘 |
+| POST /api/instances/{id}/backups | name，导出关机系统盘和 SSH 身份 |
+| POST /api/backups/{id}/restore | 恢复为已关机的原身份实例，不覆盖现有资源 |
+| DELETE /api/backups/{id} | 删除本机备份 |
+
+网络只允许 `isolated` 和 `nat`。后者可访问宿主机、局域网和外网。以下例子在继续隔离的同时，将客户机 TCP 80 映射为宿主机 127.0.0.1 的 18080。
+
+```json
+{"cpus":2,"memoryMiB":1024,"network":"isolated","ports":[{"host":18080,"guest":80}]}
+```
+
+## 图形与安装
+
+通过已登录会话操作。除标明文件流的路由外，写请求均使用 JSON 和相同的 CSRF 头。
+
+| 请求 | 说明 |
+| --- | --- |
+| POST /api/media?name=installer.iso&windows=true | 原始文件流，Content-Type 为 application/octet-stream，必须有 Content-Length，上限 12 GiB |
+| DELETE /api/media/{id} | 仅删除没有挂载的本地介质 |
+| POST /api/instances | 可选 desktop 为 true 启用图形，imageId 也可为导入成功的 ISO ID。workstation 为 true 时创建 Alpine 轻桌面 |
+| POST /api/instances/{id}/desktop | 返回一次性 20 秒票据，使用同源 WebSocket /api/desktop/{ticket} 连接，不要记录地址 |
+| POST /api/instances/{id}/screenshot | 返回该虚拟机的 PNG 画面 |
+| POST /api/instances/{id}/payload | 原始 ZIP 文件流，最多 2 GiB。只能挂到已关机的图形虚拟机 |
+| DELETE /api/instances/{id}/payload | 卸载测试包，不删除上传方原文件 |
+| POST /api/instances/{id}/eject | 从关机实例永久弹出安装盘，保留本机镜像库副本 |
+| POST /api/instances/{id}/setup | 对运行中的轻桌面重试失败的初始化 |
+
+ISO 实例的 ready 只表示虚拟设备已启动，不代表客户机已装好或 SSH 可用。轻桌面要额外检查 setup 为 ready。键鼠输入的自动化接口只通过 CLI 的私有 Unix 套接字开放。

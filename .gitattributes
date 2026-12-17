@@ -1,0 +1,11 @@
+* text=auto
+*.go text eol=lf
+*.sh text eol=lf
+*.command text eol=lf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+*.png binary
+*.tgz binary
+web/vendor-licenses/** -whitespace
+web/viewer.js linguist-generated=true
+web/vendor-licenses/** linguist-vendored=true
