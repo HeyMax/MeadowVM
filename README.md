@@ -2,20 +2,20 @@
 
 **One laptop, multiple development environments.** Tell Meadow what you need, review the proposed changes, and connect to your new environment. Or use the graphical console and MCP directly. The manager runs on macOS and Linux. Windows users can try the WSL 2 launcher or connect to a Mac they are authorized to use.
 
-[Download the preview](https://github.com/HeyMax/MeadowVM/releases) · [English quick start](docs/english.md) · [安全说明](SECURITY.md) · [批量操作与联网](docs/0.5.md) · [跨系统验收](docs/0.4.md)
+[Download the preview](https://github.com/HeyMax/MeadowVM/releases) · [English quick start](docs/english.md) · [安全说明](SECURITY.md) · [联网和多宿主机](docs/0.6.md) · [参与共创](CONTRIBUTING.md) · [跨系统验收](docs/0.4.md)
 
 ![在 Meadow 对话里修改配置并确认创建](docs/screenshots/assistant.png)
 
 一台笔记本就能放下多套开发环境。要写代码，开一台命令行服务器。要看窗口，点「创建 Linux 桌面」。要试 Windows 版游戏，导入自己的系统安装盘，再把游戏 ZIP 挂成只读光盘。应用不会把宿主目录共享给客户机。
 
-当前为 **0.5 开发预览版**，面向一名可信的本机管理员。Apple Silicon 上已用微软原版 ARM64 安装盘装好 Windows 11 专业版，并验证 VirtIO 网卡、桌面登录和离线 HTML 游戏。旧机如遇安全启动报错，保留原机，在概览中使用原安装盘另建新机。[查看操作方法](docs/windows.md)。激活、3D 和游戏性能尚未验证。没有独立显卡直通，也不承诺零延迟。
+当前为 **0.6 开发预览版**，面向一名可信的本机管理员。Apple Silicon 上已用微软原版 ARM64 安装盘装好 Windows 11 专业版，并验证 VirtIO 网卡、桌面登录和离线 HTML 游戏。旧机如遇安全启动报错，保留原机，在概览中使用原安装盘另建新机。[查看操作方法](docs/windows.md)。激活、3D 和游戏性能尚未验证。没有独立显卡直通，也不承诺零延迟。
 
 ## 选你的电脑
 
 | 你想做什么 | 下载包 | 第一步 |
 | --- | --- | --- |
-| Mac 上运行多套系统 | [Mac 通用版](https://github.com/HeyMax/MeadowVM/releases/download/v0.5.0-preview/MeadowVM-mac-universal.zip) | 解压后双击 MeadowVM，首次可能需要 Homebrew 安装 QEMU 和 swtpm |
-| Linux 上管理本地虚拟机 | [x86_64](https://github.com/HeyMax/MeadowVM/releases/download/v0.5.0-preview/meadowvm-linux-amd64.tar.gz) 或 [ARM64](https://github.com/HeyMax/MeadowVM/releases/download/v0.5.0-preview/meadowvm-linux-arm64.tar.gz) | 解压后执行 `./install.sh` |
+| Mac 上运行多套系统 | [Mac 通用版](https://github.com/HeyMax/MeadowVM/releases/download/v0.6.0-preview/MeadowVM-mac-universal.zip) | 解压后双击 MeadowVM，首次可能需要 Homebrew 安装 QEMU 和 swtpm |
+| Linux 上管理本地虚拟机 | [x86_64](https://github.com/HeyMax/MeadowVM/releases/download/v0.6.0-preview/meadowvm-linux-amd64.tar.gz) 或 [ARM64](https://github.com/HeyMax/MeadowVM/releases/download/v0.6.0-preview/meadowvm-linux-arm64.tar.gz) | 解压后执行 `./install.sh` |
 | Windows 上使用 Linux | [WSL 2 说明](desktop/windows/README.md) | 预先初始化 Ubuntu 或 Debian WSL 2，解压对应架构 ZIP 并双击 Start-MeadowVM.cmd |
 | Windows 上使用一台自己的 Mac | [MeadowVM Connect](docs/connect.md) | 双击伴侣程序，连接获授权 Mac 的当前屏幕。仍然需要真实的 Mac |
 
@@ -27,7 +27,7 @@ Windows 两条路径提供预览包并做了分项测试，尚未在真实 Windo
 
 ![MeadowVM 在 Mac 上运行的 Alpine Linux 桌面](docs/screenshots/desktop.png)
 
-- **Linux 桌面**。默认创建 2 核、1.5 GiB 内存、8 GiB 稀疏系统盘的轻桌面。宿主使用 Python 3、curl、tar 和 SSH 准备 Alpine 签名软件包，虚拟机保持网络隔离。启动后可以使用终端、文件管理器和编辑器。[桌面配置](docs/linux-desktop.md)
+- **Linux 桌面**。默认创建 2 核、1.5 GiB 内存、8 GiB 稀疏系统盘的轻桌面。宿主使用 Python 3、curl、tar 和 SSH 准备 Alpine 签名软件包，安装流程保留所选网络模式。启动后可以使用终端、文件管理器和编辑器。[桌面配置](docs/linux-desktop.md)
 - **命令行服务器**。默认 1 核、1 GiB、8 GiB。[镜像库](docs/images.md)按架构筛选 Alpine、Debian、Ubuntu、Fedora、Rocky、AlmaLinux 和 openSUSE。可预下载、离线导入、重新校验与清理。支持等级按具体构建标注。
 - **Windows / ISO**。选与宿主架构匹配的正版安装盘。浏览器桌面可使用键鼠、全屏及组合键。[Windows 11 安装和限制](docs/windows.md)
 - **macOS 实验环境**。在受支持的 Apple 芯片 Mac 上打开原生窗口，选择 Apple 恢复映像并确认许可。已在 Apple Silicon 上用官方 IPSW 安装 macOS 26.6.2，验证访达桌面、键鼠和冷启动后登录。[使用边界](desktop/macos/guest/README.md)
@@ -36,7 +36,11 @@ Windows 两条路径提供预览包并做了分项测试，尚未在真实 Windo
 
 ## 管理多个环境
 
-在云主机列表选择「批量操作」，可以一次预览并启动、正常关闭或重启多台机器。只想打开虚拟机中的开发网页时，保持隔离并添加端口映射即可。需要下载依赖时才选择 NAT。[操作示例和实测结果](docs/0.5.md)
+在云主机列表选择「批量操作」，可以一次预览并启动、正常关闭或重启多台机器。[批量操作示例](docs/0.5.md)
+
+新建默认允许联网。要使用另一台电脑，在「宿主机」点「添加宿主机」，登记已配置 SSH 密钥的 Mac 或 Linux 工作站。展开虚拟机清单就能打开远端桌面。每台机器独立存储和运行，移除连接会保留远端虚拟机。[联网和多宿主机指南](docs/0.6.md)
+
+![用模拟数据展示已纳管的远端工作站及虚拟机](docs/screenshots/fleet.png)
 
 ## 命令行安装
 
@@ -50,7 +54,7 @@ Windows 两条路径提供预览包并做了分项测试，尚未在真实 Windo
 
 - 在「新建云主机」中选择「命令行服务器」，创建并启动。首次需要下载镜像，可在「镜像库」查看进度。离线环境见[镜像指引](docs/images.md)。
 - 「等待 SSH」表示虚拟机已启动但尚未通过登录验证。通过后点「SSH 连接」复制命令，或运行 `~/.local/bin/meadowvm ssh cloud-1`。Alpine 里用 `doas`，Debian 里用 `sudo`。
-- 默认隔离网络，虚拟机不能出站。下载软件前，关机后在「编辑规格与网络」中选择 NAT 并了解风险。给自己的 Web 服务添加本机 TCP 端口映射即可在宿主浏览器访问。
+- 新建默认 NAT，可访问外网、宿主机和局域网，不自动继承代理。不信任的客机请选择隔离或加 `--network isolated`。原有隔离主机关机后可点「联网启动」。给自己的 Web 服务添加本机 TCP 端口映射即可在宿主浏览器访问。
 - 在「云盘」中新建和挂载独立空盘，操作时先关机。MeadowVM不会替你格式化磁盘。扩容后仍要在客机内按所选文件系统扩展分区和文件系统。
 - 关机后可以创建系统盘快照。恢复快照会覆盖当前系统盘。需要独立副本时创建「备份」，备份含 SSH 私钥，不含数据云盘。还原到原身份仅限原主机已删除、同名主机不存在的情况。不要为验证备份而删除唯一一份重要数据。
 

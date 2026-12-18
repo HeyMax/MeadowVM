@@ -31,7 +31,8 @@
 | POST /api/images/{id}/import | application/octet-stream，Content-Length 必须等于内置目录的原始长度，整包校验后发布 |
 | DELETE /api/images/{id} | 仅移除无依赖且无任务运行的基础镜像缓存 |
 | POST /api/images/{id}/download | 下载并校验目录内的官方镜像 |
-| POST /api/instances | name、imageId、cpus、memoryMiB、diskGiB |
+| POST /api/instances | name、imageId、cpus、memoryMiB、diskGiB，可选 network 为 nat（默认）或 isolated |
+| POST /api/instances/{id}/start-online | 浏览器会话传 confirmInstance 等于目标 ID，仅限已关机的隔离主机。显式切换 NAT 后启动 |
 | GET /api/instances/{id}/log | 最近 64 KiB 串口输出，按不可信文本展示 |
 | POST /api/instances/{id}/start | 启动 |
 | POST /api/instances/{id}/stop-setup | 仅限本机浏览器会话，confirmInstance 必须等于目标 id。只在 setupStopAvailable 且用户明确确认退出安装时使用。不会自动强制断电 |
@@ -51,6 +52,20 @@
 | POST /api/instances/{id}/backups | name，导出关机系统盘和 SSH 身份 |
 | POST /api/backups/{id}/restore | 恢复为已关机的原身份实例，不覆盖现有资源 |
 | DELETE /api/backups/{id} | 删除本机备份 |
+
+### 宿主机登记
+
+仅本机浏览器会话可管理宿主机。写入需要 CSRF。管理套接字、外部 Agent 和已代理的远端页面不能继续登记或打开其他节点。
+
+| 方法和路径 | 行为 |
+| --- | --- |
+| GET /api/hosts | 读取缓存 hosts 和 remote 标记，不发起 SSH。远端页面只收到空列表 |
+| POST /api/hosts | label、address、user 和可选 port（默认 22）。验证身份后返回登记对象 |
+| POST /api/hosts/{id}/refresh | 发送 `{}`。检查返回的 online 与 error，失败时清空上次资源清单 |
+| POST /api/hosts/{id}/open | 发送 `{}` 或提供运行中图形主机的 instanceId。返回临时回环 url，含一次性登录票据，严禁记录 |
+| DELETE /api/hosts/{id} | 发送 `{}`。移除登记及本地网关，保留对端数据 |
+
+### 虚拟机网络
 
 网络只允许 `isolated` 和 `nat`。后者可访问宿主机、局域网和外网。以下例子在继续隔离的同时，将客户机 TCP 80 映射为宿主机 127.0.0.1 的 18080。
 

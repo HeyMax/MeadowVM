@@ -21,12 +21,12 @@ Windows 安装程序可能忽略虚拟电源按钮。对于下面记录的简体
 3. 确认 `meadowvm doctor` 的 `problem` 和 `windowsProblem` 为空。需要本机架构的 QEMU、`qemu-img`、`swtpm` 和匹配的 EDK2 固件对。Debian/Ubuntu 的 ARM64 宿主通常使用 `qemu-system-arm qemu-utils qemu-efi-aarch64 swtpm`，x86_64 使用 `qemu-system-x86 qemu-utils ovmf swtpm`。Mac 可通过 Homebrew 安装 `qemu swtpm`。安全固件准备还需要 macOS 自带的 `tar` 或 Linux 的 `tar`、`xz-utils`。Apple Silicon 建议用当前 QEMU，硬件加速的安全启动机型要求支持 `virt-9.2`。
 4. 运行 `meadowvm up`。在「镜像与 ISO 安装」选择「准备安全启动」，等待 `secureBootProblem` 及 `secureBootError` 为空。拖入镜像文件，勾选「这是 Windows 安装盘」，也可以执行 `meadowvm import Windows11.iso --windows`。从该介质创建云主机，至少分配 2 核、4 GiB 内存和 64 GiB 系统盘。保证实际物理存储有充足余量。
 5. 创建后立即进入「桌面」。在黑屏上出现 `Press any key to boot from CD or DVD` 时按一次普通字母键，固件徽标阶段按键可能过早。如果错过提示进入 UEFI Shell，请重启这台安装机，在提示出现后按键。安装程序需要用户自行确认版本、许可和分区。确认 Windows 已完成安装后，正常关机并在概览中「卸载安装盘」，再次开机从系统盘引导。卸载后不会再自动挂载原安装盘。
-6. 默认隔离网络禁止出站。部分 Windows 版本的首次设置要求联网或微软帐户。如果出现缺少网络驱动的提示，请按下面步骤操作。启用 NAT 只提供网络路径，仍需可用的来宾驱动。
+6. 新建默认允许联网，显式选择隔离会禁止出站。部分 Windows 版本的首次设置要求联网或微软帐户。如果出现缺少网络驱动的提示，请按下面步骤操作。启用 NAT 只提供网络路径，仍需可用的来宾驱动。
 
 ## ARM64 安装器找不到网络
 
 1. 在镜像库选择「准备网卡驱动」。下载完成后，新建 Windows 时勾选「使用 VirtIO 网卡并挂载驱动光盘」。现有实例请先正常关机，在其网络设置中选择 VirtIO 与对应只读光盘。变更只影响这一台实例。
-2. 若要按微软首次设置向导联机，需在了解影响后启用 NAT。它允许访问外网、宿主机和局域网。已有端口转发不会自动删除。测试完可以正常关机并恢复隔离。
+2. 若要按微软首次设置向导联机，请确认网络为 NAT。它允许访问外网、宿主机和局域网。已有端口转发不会自动删除。测试完可以正常关机并恢复隔离。
 3. Windows 显示「让我们为你连接到网络」时，点「安装驱动程序」，选中卷标为 `NETKVMARM64` 的光盘根目录，点「选择文件夹」。不用在宿主上运行光盘里的程序。不需要禁用驱动签名或安全启动。
 4. 等待上方网络状态变为「已连接」且「下一步」可点。实测该版本下方可能仍短暂保留「找不到网络驱动程序」提示。若无法继续，先在 Windows 设备管理器核对 `Red Hat VirtIO Ethernet Adapter`，再检查 NAT 和宿主网络。
 5. 确认驱动已装入系统后，正常关机，可弹出驱动盘。请保留 VirtIO 型号，切回原网卡型号可能导致断网。

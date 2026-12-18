@@ -70,7 +70,7 @@ install -m 400 /tmp/alpine-3.25.1-arm64.qcow2 "$MEADOWVM_HOME/images/"
 (cd "$MEADOWVM_HOME/images" && echo '14f19b593d903232e40f874d28fe63b4f32b726f1ac9ac92887b97c94b00e612  alpine-3.25.1-arm64.qcow2' | sha256sum -c -)
 meadowvm doctor
 meadowvm up >/dev/null
-meadowvm create linux-check 1 768 3
+meadowvm create linux-check 1 768 3 --network isolated
 
 wait_for_state() {
     for attempt in $(seq 1 150); do

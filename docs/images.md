@@ -34,7 +34,7 @@
 | AlmaLinux 9.9 | 1024 MiB / 10 GiB | 8.8G | 通过 |
 | openSUSE Leap 16.0 | 2048 MiB / 3 GiB | 2.5G | 通过，未实测 2 GiB 最小盘 |
 
-Ubuntu 26.04 在默认隔离模式下等待网络就绪约两分钟，整轮测试耗时 140.66 秒，随后 cloud-init 成功结束。建议为首次启动留出 240 秒。最小系统盘测试后根分区仅余约 654 MiB，需要安装软件时建议至少分配 8 GiB。
+Ubuntu 26.04 在当时的隔离测试中等待网络就绪约两分钟，整轮测试耗时 140.66 秒，随后 cloud-init 成功结束。建议为首次启动留出 240 秒。最小系统盘测试后根分区仅余约 654 MiB，需要安装软件时建议至少分配 8 GiB。
 
 Fedora 45 首次测试时，cloud-init 在启动早期调用 `hostnamectl`，因系统总线尚未就绪而报告 `degraded done`。新版仅在 Fedora 种子盘中改用首次启动命令设置运行时主机名，并写入 `/etc/hostname`。新实例复测返回 `extended_status: done`，未出现可恢复错误。此改动不会重置已有实例。
 
@@ -65,7 +65,7 @@ meadowvm ssh demo
 
 首次创建时按需下载基础镜像。Ubuntu 的官方下载文件以 `.img` 结尾，实际内容是 QCOW2。MeadowVM 在使用前核对字节数和固定 SHA-256。每台虚拟机生成单独的 Ed25519 密钥，通过只读 [NoCloud](https://docs.cloud-init.io/en/latest/reference/datasources/nocloud.html) 种子盘交付公钥和主机名。SSH 私钥留在本机，默认禁用 root 远程登录和口令认证。Alpine 管理员命令使用 `doas`，其余模板配置 `sudo`。
 
-默认隔离模式下，种子盘不请求在线安装和升级。请按需为客机配置受控网络和系统安全更新。x86-64 TCG 使用 `q35,smm=off`，防止 Debian 在该仿真组合下卡在 GRUB。此参数不改变 ARM64 和 KVM 的机器配置。
+种子盘不请求在线安装和升级。请按需为客机配置受控网络和系统安全更新。x86-64 TCG 使用 `q35,smm=off`，防止 Debian 在该仿真组合下卡在 GRUB。此参数不改变 ARM64 和 KVM 的机器配置。
 
 ## 预下载、离线导入和缓存回收
 

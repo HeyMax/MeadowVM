@@ -1771,7 +1771,7 @@ function detail(v, tab, currentLog) {
       : v.status === 'error'
       ? '请先检查云主机状态。'
       : v.ready && v.status === 'running'
-      ? '在宿主机的终端执行下方命令。'
+      ? (state.remote ? '先登录远端宿主机，再在它的终端执行下方命令。' : '在宿主机的终端执行下方命令。')
       : v.imageId?.startsWith('ubuntu-26.04-') && v.network !== 'nat'
       ? '正在等待 SSH。Ubuntu 26.04 首次启动会等待网络就绪，隔离模式下可能需要两到四分钟。'
       : '正在等待 SSH 就绪，首次启动可能需要几分钟。';
@@ -1780,7 +1780,7 @@ function detail(v, tab, currentLog) {
       el('h3', '', '通过 SSH 登录'),
       sub(message),
       copy,
-      pairs(['登录用户', img?.user], ['本机地址', v.sshPort ? '127.0.0.1:' + v.sshPort : '分配中'], [
+      pairs(['登录用户', img?.user], [state.remote ? '远端宿主机地址' : '本机地址', v.sshPort ? '127.0.0.1:' + v.sshPort : '分配中'], [
         '认证方式',
         'SSH 密钥',
       ], ['网络', networkName(v)]),
@@ -2959,7 +2959,8 @@ function networkInfo(v, editable) {
     '网络与端口',
     div(
       'network-info',
-      div('line', div('row-title', el('strong', '', networkName(v)), span('muted', explain)), modify),
+      div('line', div('row-title', el('strong', '', networkName(v)), span('muted', state.remote ? explain.replace('从本机', '从远端宿主机') : explain)), modify),
+      state.remote && sub('这里的 127.0.0.1 指远端宿主机。SSH 和映射端口只能从那台机器访问。'),
       v.windows && sub('网卡 · ' + (v.windowsNIC === 'virtio' ? 'VirtIO' : 'Intel E1000E') +
         (v.driverImageId ? '　驱动盘 · ' + (getMedia(v.driverImageId)?.name || '未找到') : '')),
       editable && !canConfigure(v) ? el('small', '', '关机后可以调整 vCPU、内存和网络。') : null,
@@ -2967,8 +2968,8 @@ function networkInfo(v, editable) {
       el('details', 'access-guide',
         el('summary', '', '怎样上网或打开开发服务？'),
         div('access-examples',
-          div('', el('strong', '', '下载依赖或更新系统'), sub('关机后点「编辑规格与网络」，选择「允许联网」，保存并启动。Meadow 不会把宿主机的代理设置复制到客机。')),
-          div('', el('strong', '', '从这台电脑预览网页'), sub('保持隔离即可。把本机 18080 映射到虚拟机 80，再在宿主机浏览器打开 http://127.0.0.1:18080。客机服务需要监听网卡地址，不能只监听客机自己的回环地址。')),
+          div('', el('strong', '', '下载依赖或更新系统'), sub(v.network === 'nat' ? '已允许联网。若仍无法访问，请检查客机网卡驱动和上游网络。' : '关机后点「联网启动」，确认后即可使用 NAT。客机不会自动继承宿主机代理。')),
+          div('', el('strong', '', state.remote ? '在远端宿主机预览网页' : '从这台电脑预览网页'), sub('保持隔离即可。把宿主机 18080 映射到虚拟机 80，再在宿主机浏览器打开 http://127.0.0.1:18080。客机服务需要监听网卡地址，不能只监听客机自己的回环地址。')),
           div('', el('strong', '', '让同事或其他主机访问'), sub('当前端口仅绑定宿主机回环地址，不对局域网开放。NAT 只改变出站权限。')),
         )),
 
@@ -3033,7 +3034,7 @@ function configure(v) {
     for (const item of entries.children) {
       const from = item.querySelector('[name=host]'), to = item.querySelector('[name=guest]');
       if (from.validity.valid && to.validity.valid && from.value && to.value) {
-        summary.push('本机 127.0.0.1:' + from.valueAsNumber + ' → ' + v.name + ' 端口 ' + to.valueAsNumber);
+        summary.push((state.remote ? '远端宿主机 ' : '本机 ') + '127.0.0.1:' + from.valueAsNumber + ' → ' + v.name + ' 端口 ' + to.valueAsNumber);
       }
     }
     portPreview.textContent = summary.join('\n');
@@ -3214,7 +3215,7 @@ function newBackup(v) {
       field('已关机的云主机', source),
       field('备份名称', name, '支持中英文、数字、空格、点、短横线和下划线。'),
       sub(backupScope),
-      note('备份只保存在本机，包含私有密钥。请保护好数据目录。'),
+      note('备份只保存在当前宿主机，包含私有密钥。请保护好数据目录。'),
     ),
     '创建备份',
     () => {

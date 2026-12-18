@@ -16,7 +16,7 @@ module.exports = async function testFleet(browser, fixture, origin, output) {
   const endpoint = '/api/hosts/h-test';
   const target = 'http://127.0.0.1:38001';
   const cfg = {label: '开发机', address: 'office.example.invalid', user: 'demo', port: 22};
-  const host = {id:'h-test', ...cfg, version:'0.4.2', arch:'amd64', os:'linux', accelerator:'kvm',
+  const host = {id:'h-test', ...cfg, version:'0.6.0-preview', arch:'amd64', os:'linux', accelerator:'kvm',
     cpus:16, memoryMiB:32768, freeDiskGiB:127, online:true, checkedAt:'2026-03-04T05:06:07Z', instances:[
       {id: guest, name: 'desktop', status:'running', desktop:true, network:'nat', cpus:2, memoryMiB:2048, diskGiB:32},
       {id:'v-23456789abca', name: 'worker-02', status:'stopped', network:'isolated', cpus:1, memoryMiB:768, diskGiB:8},
@@ -65,7 +65,7 @@ module.exports = async function testFleet(browser, fixture, origin, output) {
         assert.deepEqual(data,cfg);
         if (failure) return reply({error:'请先确认 SSH 主机指纹'},409);
         hosts = [host];
-        return reply(host,201);
+        return reply(host);
       }
       if (name === endpoint + '/refresh' && method === 'POST') {
         assert.deepEqual(data,{});
@@ -166,6 +166,7 @@ module.exports = async function testFleet(browser, fixture, origin, output) {
     await get('.fleet-machines summary').click();
     assert.equal(await get('.fleet-vm').count(),2);
     assert.equal(await get('[data-action=fleet-desktop]').count(),1);
+    if (output) await get('#toast').waitFor({state:'hidden', timeout:9000});
     await capture('fleet');
     await get('[data-theme=dark]').click();
     await p.setViewportSize({width:360,height:740});
@@ -216,6 +217,11 @@ module.exports = async function testFleet(browser, fixture, origin, output) {
     assert.equal(await get('[data-action=fleet-add]').count(),0);
     assert.equal(calls.length,count,'remote controller must not chain another host');
     await capture('fleet-remote');
+    await get('#nav [href="#home"]').click();
+    await get('main .identity[href="#vm/' + vm.id + '"]').click();
+    await get('#main a[href="#vm/' + vm.id + '/ssh"]').first().click();
+    await p.getByText('远端宿主机地址',{exact:true}).waitFor();
+    await p.getByText(/这里的 127.*指远端宿主机/).waitFor();
     flags.native=true;
     await get('#nav [href="#images"]').click();
     await get('#os-macos').waitFor();

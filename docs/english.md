@@ -1,12 +1,12 @@
 # MeadowVM quick start
 
-MeadowVM runs QEMU guests on a single Mac or Linux host. The console and API are local to the host. Use a trusted, non-root account. Download the [preview](https://github.com/HeyMax/MeadowVM/releases) for your computer. The Mac app is ad-hoc signed, not notarized. Windows builds are unsigned.
+MeadowVM runs QEMU guests on Mac and Linux hosts. The console and API are local to the host. Use a trusted, non-root account. Download the [preview](https://github.com/HeyMax/MeadowVM/releases) for your computer. The Mac app is ad-hoc signed, not notarized. Windows builds are unsigned.
 
 - **Mac** — Unzip the universal release, open MeadowVM and follow the dependency prompt. Homebrew is required for automatic dependency installation. Reopen the app for a fresh login if a browser session expires.
 - **Linux** — Extract the archive and run `./install.sh`. On Debian or Ubuntu the installer uses apt for missing packages. To build from source, use Go 1.23+.
 - **Windows** — The WSL 2 package requires an initialized Ubuntu or Debian WSL 2 guest. Run Start-MeadowVM.cmd. The separate MeadowVM Connect executable controls a Mac you are authorized to use through SSH and macOS screen sharing. It does not run macOS on Windows. These Windows entry points still need end-to-end validation on Windows.
 
-The web console currently uses Chinese labels. Choose **创建 Linux 桌面** for a lightweight graphical Alpine environment, **命令行服务器** for an SSH server or **Windows / ISO** to import your own installation media. The host needs Python 3, curl and tar to bootstrap a workstation. The guest remains isolated during setup. Click inside the display to use the keyboard. The desktop account has no admin privileges.
+The web console currently uses Chinese labels. Choose **创建 Linux 桌面** for a lightweight graphical Alpine environment, **命令行服务器** for an SSH server or **Windows / ISO** to import your own installation media. The host needs Python 3, curl and tar to bootstrap a workstation. New guests use NAT by default. This can expose the host and LAN to the guest. Use `--network isolated` for offline work. Existing guests retain their settings. NAT does not copy host proxy settings. Click inside the display to use the keyboard. The desktop account has no admin privileges.
 
 ```sh
 meadowvm up
@@ -17,7 +17,9 @@ meadowvm screenshot game-lab ./frame.png
 meadowvm stop game-lab
 ```
 
-The **批量操作** button lets you select up to 32 guests, review exceptions, and start, gracefully stop or restart them. Use a loopback TCP mapping to reach a guest web service without enabling NAT. See the [batch and network guide](0.5.md).
+The **批量操作** button lets you select up to 32 guests, review exceptions, and start, gracefully stop or restart them. Use a loopback TCP mapping to reach a guest web service without enabling NAT. See the [batch guide](0.5.md).
+
+To manage another computer, install the same release on both machines and run `~/.local/bin/meadowvm up` on the other host. Verify its SSH host key and key-based login as a non-root user. Under **宿主机 → 添加宿主机**, enter its label, actual host name or IP, user and port. Use **刷新** to check inventory and **打开控制台** for a separate remote tab. The remote SSH server must permit forwarding to its local management port. Removing a host closes the connection and keeps its guests. See the [network and host guide](0.6.md).
 
 Use `meadowvm status` to check that the guest has shut down. The management server can be stopped separately with `meadowvm down`. Guests continue running when the browser or management service is closed.
 

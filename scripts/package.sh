@@ -10,7 +10,7 @@ for pair in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
   out="$work/$folder"
   mkdir -p "$out"
   CGO_ENABLED=0 GOOS="${pair%-*}" GOARCH="${pair#*-}" go build -buildvcs=false -trimpath -ldflags='-s -w' -o "$out/meadowvm" ./cmd/meadowvm
-  cp install.sh README.md LICENSE SECURITY.md "$out/"
+  cp install.sh README.md CONTRIBUTING.md LICENSE SECURITY.md "$out/"
   cp scripts/setup-local-ai.sh "$out/"
   mkdir -p "$out/scripts" "$out/internal/images"
   cp scripts/check-catalog.py scripts/windows-netkvm.py scripts/windows-game-fixture.py scripts/agent-roundtrip.py "$out/scripts/"

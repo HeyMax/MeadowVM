@@ -158,7 +158,7 @@ func New(dir string, c Connector) (*Registry, error) {
 		return nil, e
 	}
 	var records []record
-	if json.Unmarshal(data, &records) != nil || len(records) > maxHosts {
+	if json.Unmarshal(data, &records) != nil || records == nil || len(records) > maxHosts {
 		return nil, errors.New("宿主机列表损坏，未覆盖原文件")
 	}
 	for _, h := range records {

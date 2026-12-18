@@ -34,7 +34,7 @@ sh scripts/linux-desktop.sh my-desktop
 ## 网络与账户边界
 
 1. 宿主机通过 `https://dl-cdn.alpinelinux.org/alpine/v3.25/` 获取 main 与 community 的签名索引。客机自带的 apk 在离线模式下根据索引计算依赖。宿主机只接受格式匹配的包名，按固定的官方 HTTPS 地址获取文件，经当前实例的 SSH 通道传入。
-2. 安装命令使用 `apk add --no-network`，保留 apk 的签名验证。安装流程不会修改客机软件源，也不会为客机开启 NAT、暴露 X11 端口或创建网络共享。默认隔离模式下桌面应用无法访问互联网。即便包文件已缓存，新客机仍需要宿主机刷新官方索引。
+2. 安装命令使用 `apk add --no-network`，保留 apk 的签名验证。安装流程不会修改客机软件源，也不会修改已经选择的网络模式、暴露 X11 端口或创建网络共享。新建默认 NAT。选择隔离模式时桌面应用无法访问互联网。即便包文件已缓存，新客机仍需要宿主机刷新官方索引。
 3. 图形会话的用户是 `meadowdesk`，独立家目录为 `/home/meadowdesk`，登录 shell 为 `/sbin/nologin`，不加入 wheel 或 sudo 组。无需设置桌面密码。进入控制台即能访问这个普通用户的会话，请妥善保护本机账号和控制台地址。管理员操作走 `meadowvm ssh my-desktop`，以云镜像的 `alpine` 账号配合 `doas` 执行。
 4. Xorg 在客机内由系统服务管理，使用运行时生成的 Xauthority 凭据并关闭 TCP 监听。IceWM、终端及文件管理器在普通用户下运行。控制台的 RFB 流量经过每台虚拟机专用的 Unix socket 和一次性 WebSocket 票据。断开浏览器时，已运行的程序继续留在客机中。
 
