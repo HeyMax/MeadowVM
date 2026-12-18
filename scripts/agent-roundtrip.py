@@ -70,7 +70,7 @@ def main():
     assert not inventory["instances"] and any(
         im["id"] == image_id and im["status"] == "ready" for im in inventory["images"])
     name = "test-" + secrets.token_hex(3)
-    req = dict(action="create", name=name, imageId=image_id, cpus=1, memoryMiB=768, diskGiB=3)
+    req = dict(action="create", name=name, imageId=image_id, network="isolated", cpus=1, memoryMiB=768, diskGiB=3)
     first = tool("environment_propose", **req)
     assert first["status"]=="pending" and not state()["instances"]
     with sync_playwright() as pw:

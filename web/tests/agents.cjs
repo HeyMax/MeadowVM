@@ -11,7 +11,7 @@ const sample = (id, secs = 120) => ({
   id,
   client: 'codex',
   title: '创建测试服务器',
-  details: ['主机名称 web-lab', '2 核 · 2 GiB 内存 · 12 GiB 系统盘', '网络隔离，保留本机 SSH 入口。'],
+  details: ['主机名称 web-lab', '2 核 · 2 GiB 内存 · 12 GiB 系统盘', '允许联网（NAT），保留本机 SSH 入口。'],
   expiresAt: new Date(Date.now() + secs * 1000).toISOString(),
   confirmLabel: '确认创建',
 });
@@ -120,7 +120,7 @@ async function run(browser) {
           [
             'index.html',
             'agents.js',
-            'agents.css',
+            'agents.css', 'fleet.css', 'fleet.js',
             'app.js',
             'meadow.js',
             'meadow.css',

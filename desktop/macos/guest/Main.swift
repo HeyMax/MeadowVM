@@ -9,11 +9,10 @@ enum NativeGuest {
         umask(0o077)
         let args = Array(CommandLine.arguments.dropFirst())
         if args.first == "--install-latest" || args.first == "--install-file" {
-            let latest = args.first == "--install-latest"
-            guard args.count == (latest ? 2 : 3), args.last == "--accept-apple-license" else {
+            guard let options = InstallationOptions(args) else {
                 FileHandle.standardError.write(
                     Data(
-                        "请先阅读 https://www.apple.com/legal/sla/ 并明确接受适用条款；需 --install-latest 或 --install-file <IPSW>，以及 --accept-apple-license。\n"
+                        "请先阅读 https://www.apple.com/legal/sla/ 并明确接受适用条款；需 --install-latest 或 --install-file <IPSW>，以及 --accept-apple-license。默认 NAT 联网，隔离请加 --network isolated。\n"
                             .utf8))
                 exit(2)
             }
@@ -23,11 +22,11 @@ enum NativeGuest {
                 do {
                     let model = GuestController(GuestStore())
                     try await model.installFromCommand(
-                        latest ? nil : URL(fileURLWithPath: args[1]), acceptAppleLicense: true)
+                        options.file, acceptAppleLicense: true, network: options.network == .nat)
                     while model.occupied {
                         let info: [String: String] = [
                             "time": ISO8601DateFormatter().string(from: Date()),
-                            "stage": String(describing: model.phase),
+                            "stage": String(describing: model.phase), "network": options.network.rawValue,
                             "version": model.selected?.descriptionForUser ?? "", "message": model.message,
                             "percent": String(format: "%.2f", model.fraction * 100),
                         ]

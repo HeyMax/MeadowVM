@@ -209,7 +209,7 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 	}
 	if i.Action == "access" {
 		if i.System == "macos" {
-			return respond(answer("macOS 实验环境的网络单独设置。默认不装网卡，安装时可选 NAT。Meadow 不会读取或同步宿主机代理。", Link{"查看原生面板入口", "#images"}))
+			return respond(answer("macOS 实验环境的网络单独设置。新建默认允许联网（NAT），安装时也可选择隔离。Meadow 不会读取或同步宿主机代理。", Link{"查看原生面板入口", "#images"}))
 		}
 		info := "仅从宿主机访问开发服务，可以保持隔离并添加端口映射。需要主动联网时，先关机，在概览的「编辑规格与网络」里选择允许联网（NAT）。这也会允许访问宿主机和局域网，不会自动同步宿主代理。"
 		if ok && len(explicit) <= 1 {
@@ -296,10 +296,14 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 		if has(q, "桌面", "图形界面") && i.System != "workstation" && i.System != "windows" && !has(q, "不带桌面", "不要桌面", "无桌面") {
 			return clarify("该发行版目前提供命令行云镜像。需要桌面时，可改用 Alpine 轻桌面，或自行导入桌面 ISO。", "给我一台 Linux 桌面", "查看镜像库")
 		}
-		r := cloud.Request{CPUs: 1, MemoryMiB: 1024, DiskGiB: 8}
+		network, err := cloud.CreationNetwork(i.network)
+		if err != nil {
+			return clarify(err.Error())
+		}
+		r := cloud.Request{CPUs: 1, MemoryMiB: 1024, DiskGiB: 8, InitialNetwork: network}
 		var title string
 		pc := "dev"
-		extra := "仅允许本机 SSH，默认不访问外网。"
+		extra := "SSH 登录入口仅限宿主机。"
 		if i.System == "windows" {
 			if why := windows(s); why != "" {
 				return respond(answer(why, Link{"检查镜像与固件", "#images"}))
@@ -318,7 +322,7 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 			r.MemoryMiB = 8192
 			r.DiskGiB = 80
 			r.Desktop = true
-			extra = "仅引导正版安装盘。安全启动、TPM 2.0，默认隔离。许可和安装由你完成，不保证 3D 加速。"
+			extra = "仅引导正版安装盘。安全启动、TPM 2.0。许可和安装由你完成，不保证 3D 加速。"
 			for _, d := range s.Media {
 				if s.Host.Arch == "arm64" && d.ID == cloud.NetKVMID && !d.Windows {
 					r.UseNetKVM = true
@@ -337,7 +341,7 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 				r.CPUs = 2
 				r.MemoryMiB = 1536
 				pc = "studio"
-				extra = "浏览器中使用，虚拟机保持隔离。首次由本机从 Alpine 下载桌面软件。"
+				extra = "通过浏览器使用桌面。首次由本机从 Alpine 下载桌面软件。"
 			}
 			version := requestedVersion(q)
 			if version == "" && family == "ubuntu" && prior != nil && has(q, "改为", "改成", "换成") {
@@ -357,7 +361,7 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 					title = im.Name
 					r.MemoryMiB = max(r.MemoryMiB, im.MinMemoryMiB)
 					r.DiskGiB = max(r.DiskGiB, im.MinDiskGiB)
-					if strings.HasPrefix(im.ID, "ubuntu-26.04-") {
+					if network == "isolated" && strings.HasPrefix(im.ID, "ubuntu-26.04-") {
 						extra += " Ubuntu 26.04 首次启动会等待网络就绪，隔离模式下可能需要两到四分钟。"
 					}
 					if im.Support == "preview" {
@@ -403,6 +407,11 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 		}
 		p.request = r
 		p.intent.Name = r.Name
+		if network == "nat" {
+			extra = "允许联网（NAT），可访问外网、宿主机和局域网，不继承代理。" + extra
+		} else {
+			extra = "仅本机访问（隔离），禁止主动上网。" + extra
+		}
 		p.preview.ConfirmLabel = "创建并启动"
 		if r.Workstation {
 			title += " · 轻桌面"

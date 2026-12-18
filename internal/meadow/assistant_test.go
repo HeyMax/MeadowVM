@@ -64,7 +64,7 @@ func TestOffline(t *testing.T) {
 		{"我能用它测试 Windows 游戏吗", "answer", "DirectX"},
 		{"我想在 macOS 上测试 Windows 游戏", "answer", "DirectX"},
 		{"我想在 Windows 电脑上用 macOS", "answer", "Connect"},
-		{"在 macOS 上建一台 Ubuntu 26.04", "plan", "等待网络"},
+		{"在 macOS 上建一台 Ubuntu 26.04", "plan", "允许联网"},
 		{"我想使用 macOS", "answer", "Apple"},
 		{"列出环境", "answer", "没有虚拟机"},
 		{"不要关机", "answer", "不受影响"},

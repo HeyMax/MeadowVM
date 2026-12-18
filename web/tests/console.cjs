@@ -94,7 +94,7 @@ function fixture() {
     if (!url.startsWith('/api/')) {
       const name = url === '/' ? 'index.html' : url.slice(1);
       if (name === 'viewer.js') return route.fulfill({ path: path.join(__dirname, 'fake-desktop.js') });
-      assert.ok(['index.html', 'app.js', 'style.css', 'mark.svg', 'meadow.js', 'meadow.css', 'agents.js', 'agents.css'].includes(name));
+      assert.ok(['index.html', 'app.js', 'style.css', 'mark.svg', 'meadow.js', 'meadow.css', 'agents.js', 'agents.css', 'fleet.css', 'fleet.js'].includes(name));
       return route.fulfill({
         path: path.join(root, name),
         headers: {
@@ -112,6 +112,7 @@ function fixture() {
     assert.equal(req.headers().authorization, 'Bearer test-access');
     if (flags.expire) return route.fulfill({ status: 401, json: { error: 'test: expired' } });
     if (method === 'GET') {
+      if(url==='/api/hosts')return route.fulfill({json:{hosts:[],remote:false}});
       if(url==='/api/batches')return route.fulfill({json:{batches:batches.jobs}});
       if(url.startsWith('/api/batches/')){
         const job=batches.jobs.find(j=>url==='/api/batches/'+j.id);
@@ -231,6 +232,7 @@ function fixture() {
             cpus: 2,
             memoryMiB: 1536,
             diskGiB: 8,
+            network: 'nat',
             workstation: true,
             desktop: true,
           });
@@ -242,7 +244,6 @@ function fixture() {
             ready: false,
             setup: 'waiting',
             setupMessage: '正在准备 Linux 系统',
-            network: 'isolated',
             snapshots: [],
             ports: [],
             sshPort: 2250,
@@ -253,6 +254,7 @@ function fixture() {
           assert.deepEqual(data, {
             name: 'cloud-1',
             imageId: 'iso-win',
+            network: 'nat',
             useNetKVM: true,
             desktop: true,
             cpus: 4,
@@ -271,7 +273,6 @@ function fixture() {
             mediaAttached: true,
             ports: [],
             snapshots: [],
-            network: 'isolated',
           }];
           return route.fulfill({ status: 202, json: state.instances[0] });
         }
@@ -281,6 +282,7 @@ function fixture() {
           cpus: 1,
           memoryMiB: 1024,
           diskGiB: 8,
+          network: flags.createdNetwork || 'nat',
           ...(flags.cloudDesktop ? { desktop: true } : {}),
         });
         state.instances.push({
@@ -294,7 +296,6 @@ function fixture() {
           usedBytes: 5000000,
           snapshots: [],
           ports: [],
-          network: 'isolated',
         });
         return route.fulfill({ status: 202, json: state.instances[0] });
       case 'DELETE /api/instances/v-1/payload':
@@ -318,7 +319,7 @@ function fixture() {
         if (v.windows) {
           assert.equal(data.windowsNIC, 'virtio');
           assert.equal(data.driverImageId, 'iso-driver');
-          assert.equal(data.network, 'isolated');
+          assert.equal(data.network, 'nat');
           Object.assign(v, data);
           break;
         }
@@ -719,6 +720,8 @@ async function test(browser) {
     await page.waitForLoadState('networkidle');
     assert.equal(page.url(), origin + '/');
     assert.equal(await page.evaluate(() => sessionStorage.getItem('meadowvm.session')), 'test-access');
+    assert.equal(await get('#quick-network').inputValue(), 'nat');
+    assert.match(await get('#quick-network-hint').innerText(), /宿主机和局域网，不继承宿主机代理/);
     await shot('empty');
     await click('[data-theme=dark]');
     await shot('empty-dark');
@@ -726,7 +729,10 @@ async function test(browser) {
     await click('main [data-action=create]');
     assert.ok(await get('#purpose-desktop').isChecked());
     assert.equal(await get('[name=name]').inputValue(), 'studio-1');
+    assert.equal(await get('#create-network').inputValue(),'nat');
     await shot('form');
+    await get('#create-network').selectOption('isolated');
+    flags.createdNetwork = 'isolated';
     await get('#purpose-desktop').focus();
     await page.keyboard.press('ArrowRight');
     assert.ok(await get('#purpose-server').isChecked());
@@ -736,6 +742,7 @@ async function test(browser) {
     await page.keyboard.press('ArrowLeft');
     assert.ok(await get('#purpose-server').isChecked());
     assert.equal(await get('[name=name]').inputValue(), 'cloud-1');
+    assert.equal(await get('#create-network').inputValue(),'isolated');
     await shot('form-server');
     await get('[name=name]').fill('Bad name');
     await click('dialog button[type=submit]');
@@ -956,6 +963,10 @@ async function test(browser) {
     state.volumes = [];
     await sync();
     await get('.hero').waitFor();
+    assert.equal(await get('#quick-network').inputValue(),'nat');
+    await get('#quick-network').selectOption('isolated');
+    await sync();
+    assert.equal(await get('#quick-network').inputValue(),'isolated');
     await action('quick-create');
     await get('.tabs').waitFor();
     assert.equal(state.instances[0].desktop, undefined);
@@ -965,6 +976,7 @@ async function test(browser) {
     await click('main [data-action=create]');
     await get('#purpose-server').check();
     await get('input[name=desktop]').check();
+    flags.createdNetwork = 'nat';
     flags.cloudDesktop = true;
     flags.failViewer = true;
     await submit();
@@ -1043,6 +1055,7 @@ async function test(browser) {
     assert.equal(await get('[name=diskGiB]').getAttribute('min'), '64');
     assert.match(await get('dialog').innerText(), /兼容模式.*软件模拟/);
     assert.ok(await get('input[name=useNetKVM]').isChecked());
+    assert.equal(await get('#create-network').inputValue(), 'nat');
     await shot('install-windows');
     await submit();
     await get('.windows-boot').waitFor();
@@ -1113,6 +1126,8 @@ async function test(browser) {
     assert.equal(await get('[name=windowsNIC]').inputValue(), 'e1000e');
     await get('[name=windowsNIC]').selectOption('virtio');
     await get('[name=driverImageId]').selectOption('iso-driver');
+    assert.equal(await get('select[name=network]').inputValue(),'nat');
+    await get('input[name=trust]').check();
     await shot('windows-network');
     await submit();
     await page.getByText(/网卡 · VirtIO/).waitFor();
@@ -1143,6 +1158,7 @@ async function test(browser) {
     await click('main .identity');
     await guarded('delete', /永久删除/);
     await get('.hero').waitFor();
+    assert.equal(await get('#quick-network').inputValue(), 'nat');
     await action('quick-desktop');
     await get('#desktop-status.running').waitFor();
     await get('.setup-waiting').waitFor();
@@ -1240,7 +1256,7 @@ async function test(browser) {
     await get('#nav-create:enabled').waitFor();
     assert.equal(await page.locator('.catalog-row [href^=javascript]').count(), 0);
     await click('[data-action=create][data-id="ubuntu-26.04-test"]');
-    assert.match(await get('dialog').innerText(), /等待网络就绪/);
+    assert.match(await get('dialog').innerText(), /隔离模式下首次启动/);
     assert.equal(await get('[name=diskGiB]').inputValue(), '8');
     await page.keyboard.press('Escape');
     await get('#query').fill('demo');
@@ -1328,8 +1344,11 @@ async function test(browser) {
     browser.version(),
   );
   try {
-    if(!process.env.MEADOWVM_ONLY_BATCH)await test(browser);
-    await testBatch(browser);
+    if (!process.env.MEADOWVM_ONLY_BATCH) {
+      await require('./fleet.cjs')(browser, fixture, origin, output);
+      if (!process.env.MEADOWVM_ONLY_FLEET) await test(browser);
+    }
+    if (!process.env.MEADOWVM_ONLY_FLEET) await testBatch(browser);
   } finally {
     await browser.close();
   }

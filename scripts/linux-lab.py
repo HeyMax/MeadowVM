@@ -2,11 +2,13 @@
 """Destructive only inside an explicitly authorized disposable Linux lab.
 
 Run via .github/workflows/linux-lab.yml. Requires an already-built CLI, a
-pre-verified Alpine amd64 image and private PID, network and mount namespaces.
-The experiment never downloads anything. Only a synthetic HTTP server on
-this namespace's loopback is used to test the guest's QEMU gateway alias.
+pre-verified Alpine amd64 image, an OpenSSH server executable and private PID,
+network and mount namespaces. The experiment never downloads anything. Both
+controllers, sshd and the synthetic guest HTTP target bind only to loopback.
 """
 import argparse
+import base64
+import copy
 import hashlib
 import http.client
 import http.server
@@ -14,9 +16,11 @@ import json
 import os
 from pathlib import Path
 import platform
+import pwd
 import re
 import secrets
 import shlex
+import shutil
 import signal
 import socket
 import subprocess
@@ -33,6 +37,8 @@ IMAGE_SHA = "d4b629ff291d20b96d4d8a2bd136bdd355faee3e48fe4352926f68c2a8503c58"
 LOOPBACK = "127.0.0.1"
 GATEWAY = "10.0.2.2"  # Only reachable from the guest, via QEMU user networking.
 ALLOW = "MEADOWVM_DISPOSABLE_LINUX_LAB"
+SSH_USER = "mvssh"
+REMOTE_ROOT = Path("/tmp/mvssh")
 
 
 class Failure(Exception):
@@ -69,8 +75,12 @@ def guard(args):
               for line in Path("/proc/self/status").read_text().splitlines()), "no-new-privileges required")
     check(any(line.split()[1:3] == ["/tmp", "tmpfs"] for line in Path("/proc/mounts").read_text().splitlines()),
           "private tmpfs required")
-    check(args.binary.is_file() and not args.binary.is_symlink() and os.access(args.binary, os.X_OK),
-          "expected an executable lab build")
+    for exe in (args.binary, args.sshd):
+        check(exe.is_absolute() and exe.is_file() and not exe.is_symlink() and os.access(exe, os.X_OK),
+              "expected an executable lab input")
+    account = pwd.getpwuid(os.getuid())
+    check(account.pw_name == SSH_USER and account.pw_dir == str(REMOTE_ROOT)
+          and os.path.samefile("/tmp/lab-passwd", "/etc/passwd"), "expected private lab user")
     check(args.image.is_file() and not args.image.is_symlink() and args.image.stat().st_size == IMAGE_BYTES,
           "unexpected image file or size")
 
@@ -101,6 +111,66 @@ def listeners(port):
 
 def only_loopback(port):
     check(listeners(port) == ["0100007F"], "missing or non-loopback TCP listener")
+
+
+def start_sshd(local, remote, executable):
+    # No daemon, keys, memberships or login settings survive the namespace.
+    # Both processes use the lab UID. OpenSSH derives the remote HOME from
+    # the private passwd mount; the local controller has an independent HOME.
+    user_key = local.root / "login"
+    host_key = remote.root / "host"
+    for path in (user_key, host_key):
+        p = subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-C", "meadowvm-lab", "-N", "", "-f", str(path)],
+                           env=local.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+        check(p.returncode == 0 and path.stat().st_mode & 0o777 == 0o600, "generate disposable SSH key")
+    with socket.socket() as s:
+        s.bind((LOOPBACK, 0))
+        port = s.getsockname()[1]
+    known = local.root / "known_hosts"
+    known.write_text(f"[{LOOPBACK}]:{port} " + host_key.with_suffix(".pub").read_text())
+    local.env.update(MEADOWVM_SSH_IDENTITY=str(user_key), MEADOWVM_KNOWN_HOSTS=str(known))
+    ssh = remote.root / ".ssh"
+    ssh.mkdir(mode=0o700)
+    (ssh / "authorized_keys").write_text(user_key.with_suffix(".pub").read_text())
+    node = remote.root / ".local/bin/meadowvm"
+    node.parent.mkdir(mode=0o700, parents=True)
+    node.symlink_to(remote.binary)  # executable on the work mount, outside noexec /tmp
+    config = remote.root / "sshd_config"
+    config.write_text(f"""ListenAddress {LOOPBACK}:{port}
+HostKey {host_key}
+PidFile none
+AllowUsers {SSH_USER}
+AuthorizedKeysFile .ssh/authorized_keys
+AuthenticationMethods publickey
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin no
+PermitTTY no
+AllowAgentForwarding no
+AllowTcpForwarding local
+AllowStreamLocalForwarding no
+PermitOpen {LOOPBACK}:{remote.port}
+UsePAM no
+UseDNS no
+""")
+    daemon = subprocess.Popen([str(executable), "-D", "-e", "-f", str(config)], env=remote.env,
+                              cwd=remote.root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL)
+    def ready():
+        check(daemon.poll() is None, "disposable unprivileged sshd exited")
+        return listeners(port)
+    until(ready, "disposable sshd startup", 10)
+    only_loopback(port)
+    # Prove key authentication and login HOME independently of node discovery.
+    probe = subprocess.run([
+        "ssh", "-F", "/dev/null", "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes",
+        "-o", "IdentityAgent=none", "-o", "StrictHostKeyChecking=yes", "-o", "ConnectTimeout=5",
+        "-o", "UserKnownHostsFile=" + str(known), "-i", str(user_key), "-p", str(port),
+        SSH_USER + "@" + LOOPBACK, 'test "$HOME" = /tmp/mvssh && test -x "$HOME/.local/bin/meadowvm"',
+    ], env=local.env, stdin=subprocess.DEVNULL, capture_output=True, timeout=10)
+    check(probe.returncode == 0, "pinned loopback SSH login and remote executable")
+    ok("temporary non-root SSH user, ephemeral keys, pinned host, loopback only")
+    return daemon, port
 
 
 def accelerator(env):
@@ -154,10 +224,10 @@ finally:
 
 
 class Lab:
-    def __init__(self, root, args):
+    def __init__(self, root, args, remote=False):
         self.root = root
         self.binary = str(args.binary.resolve(strict=True))
-        self.home = root / "state"
+        self.home = root / (".meadowvm" if remote else "state")
         self.marker = secrets.token_hex(16)
         self.port = None
         self.token = self.csrf = ""
@@ -169,7 +239,7 @@ class Lab:
             "PATH": "/usr/local/bin:/usr/bin:/bin",
             "LC_ALL": "C", "HOME": str(root), "TMPDIR": str(root),
             "MEADOWVM_HOME": str(self.home), "MEADOWVM_PORT": "0",
-            "MEADOWVM_NO_BROWSER": "1", "MEADOWVM_HOST_LABEL": "Disposable lab",
+            "MEADOWVM_NO_BROWSER": "1", "MEADOWVM_HOST_LABEL": "SSH lab" if remote else "Disposable lab",
         }
 
     def cli(self, *args, timeout=20):
@@ -191,14 +261,16 @@ class Lab:
             r = c.getresponse()
             section = path.split("/")[2]
             check(r.status == expect, f"{method} {section}: expected {expect}, received {r.status}")
-            return json.loads(r.read(2 * 1024 * 1024))
+            body = r.read(2 * 1024 * 1024)
+            return json.loads(body) if r.status < 400 else None
         finally:
             c.close()
 
-    def login(self):
+    def login(self, link=None):
         # The CLI asks the private control socket for a single-use browser ticket.
         # Neither the ticket nor the resulting bearer is printed or persisted.
-        link = self.cli("url")
+        if link is None:
+            link = self.cli("url")
         m = re.fullmatch(r"http://127\.0\.0\.1:(\d+)/#token=([A-Za-z0-9_-]{16,160})", link)
         check(m, "invalid login URL")
         self.port = int(m[1])
@@ -235,13 +307,17 @@ class Lab:
     def stopped(self, key):
         until(lambda: self.current(key)["status"] == "stopped", "normal shutdown", 75)
 
-    def create(self, name):
+    def create(self, name, network=None, desktop=False):
         data = {"name": name, "imageId": IMAGE_ID, "cpus": 1, "memoryMiB": 768, "diskGiB": 3}
+        if network is not None:
+            data["network"] = network
+        if desktop:
+            data["desktop"] = True
         v = self.request("POST", "/api/instances", data, expect=202)
         check(re.fullmatch(r"v-[a-f0-9]{12}", v["id"]), "invalid instance ID")
         self.ids.append(v["id"])
         check(all(v[k] == value for k, value in data.items()), "unexpected guest specification")
-        check(v["network"] == "isolated" and not v.get("ports"), "unsafe initial network")
+        check(v["network"] == (network or "nat") and not v.get("ports"), "unexpected initial network")
         return v["id"]
 
     def configure(self, key, mode, extra):
@@ -313,7 +389,7 @@ class Lab:
         check(persisted == final, "lost batch result on refresh")
         ok(f"batch {operation}: succeeded={len(targets)-len(skipped)} skipped={len(skipped)}; duplicate blocked")
 
-    def run(self, image):
+    def start(self, image):
         (self.root / "owner").write_text(self.marker)
         directory = self.home / "images"
         directory.mkdir(mode=0o700, parents=True)
@@ -331,16 +407,104 @@ class Lab:
         until(lambda: any(x["id"] == IMAGE_ID and x["status"] == "ready" for x in self.state()["images"]),
               "offline image verification", 20)
         ok(f"empty Linux runner, one-time browser session, pinned image, {accel.upper()}")
+
+    def desktop(self, key):
+        # Read QEMU's RFB greeting through an actual browser-style WebSocket
+        # upgrade on the SSH gateway, never through a direct VNC connection.
+        ticket = self.request("POST", f"/api/instances/{key}/desktop", {})["ticket"]
+        check(re.fullmatch(r"[A-Za-z0-9_-]{16,160}", ticket), "invalid desktop ticket")
+        host = f"{LOOPBACK}:{self.port}"
+        nonce = base64.b64encode(secrets.token_bytes(16)).decode()
+        accept = hashlib.sha1((nonce + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()
+        request = (f"GET /api/desktop/{ticket} HTTP/1.1\r\nHost: {host}\r\nOrigin: http://{host}\r\n"
+                   f"Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {nonce}\r\n"
+                   "Sec-WebSocket-Version: 13\r\nSec-WebSocket-Protocol: binary\r\n\r\n")
+        with socket.create_connection((LOOPBACK, self.port), timeout=12) as conn:
+            conn.sendall(request.encode("ascii"))
+            with http.client.HTTPResponse(conn) as res:
+                res.begin()
+                check(res.status == 101 and res.getheader("Sec-WebSocket-Protocol") == "binary"
+                      and res.getheader("Sec-WebSocket-Accept") == base64.b64encode(accept).decode(),
+                      "remote desktop WebSocket upgrade")
+                banner = b""
+                while len(banner) < 12:
+                    header = res.fp.read(2)
+                    check(len(header) == 2 and header[0] == 0x82 and 0 < header[1] <= 12 - len(banner),
+                          "remote desktop binary framing")
+                    fragment = res.fp.read(header[1])
+                    check(len(fragment) == header[1], "short remote desktop greeting")
+                    banner += fragment
+                check(banner == b"RFB 003.008\n", "remote desktop RFB greeting")
+
+    def fleet(self, remote, ssh_port, local_id):
+        self.request("POST", f"/api/instances/{local_id}/start", {}, 202)
+        local_boot = self.boot(local_id)
+        before = {v["id"]: v["status"] for v in self.state()["instances"]}
+        path = "/api/hosts"
+        initial = self.request("GET", path)
+        check(not initial["hosts"] and not initial.get("remote"), "expected empty local inventory")
+        spec = {"label": "SSH lab", "address": LOOPBACK, "user": SSH_USER, "port": ssh_port}
+        host = self.request("POST", path, spec)
+        check(re.fullmatch(r"[A-Za-z0-9_-]{1,128}", host["id"]) and host["online"]
+              and all(host[k] == v for k, v in spec.items()), "SSH registration")
+        check([h["id"] for h in self.request("GET", path)["hosts"]] == [host["id"]], "saved SSH host")
+        entry = path + "/" + host["id"]
+        link = self.request("POST", entry + "/open", {})["url"]
+        # Keep an independent direct session as the oracle for removal and
+        # cleanup. The proxy shares the remote lab's guest ID cleanup list.
+        proxy = copy.copy(remote)
+        proxy.login(link)
+        check(proxy.port not in (self.port, remote.port, ssh_port), "gateway must have its own port")
+        state = proxy.state()
+        check(state["remote"] and not state["instances"], "wrong remote controller")
+        nested = proxy.request("GET", path)
+        check(nested["remote"] and nested["hosts"] == [], "remote host inventory leaked")
+        proxy.request("POST", path, spec, expect=403)
+        check(not remote.request("GET", path)["hosts"], "second-hop registration persisted")
+        ok("SSH host registered; gateway one-time login and second-hop denial")
+
+        key = proxy.create("lab-remote", desktop=True)
+        first = proxy.boot(key)
+        check(first != local_boot and remote.current(key)["ready"], "wrong remote SSH guest")
+        proxy.desktop(key)
+        fresh = self.request("POST", entry + "/refresh", {})
+        check(fresh["online"] and fresh["id"] == host["id"]
+              and [v["id"] for v in fresh["instances"]] == [key], "refreshed remote inventory")
+        ok("gateway created remote guest; guest SSH, proxied WebSocket RFB and inventory verified")
+        instance = "/api/instances/" + key
+        proxy.request("POST", instance + "/stop", {}, 202)
+        proxy.stopped(key)
+        remote.stopped(key)
+        proxy.request("POST", instance + "/start", {}, 202)
+        second = proxy.boot(key)
+        check(first != second, "remote guest did not reboot")
+        check(self.request("DELETE", entry, {})["ok"], "host removal")
+        until(lambda: not listeners(proxy.port), "SSH gateway closure", 10)
+        check(not self.request("GET", path)["hosts"], "host registration still present")
+        check(remote.boot(key) == second, "host removal altered remote guest")
+        check(self.boot(local_id) == local_boot and before == {v["id"]: v["status"] for v in self.state()["instances"]},
+              "remote actions affected local guests")
+        ok("remote stop/start; removal closed gateway, both guests retained original running boot IDs")
+        remote.request("POST", instance + "/stop", {}, 202)
+        remote.stopped(key)
+        remote.request("DELETE", instance, {}, 202)
+        check(not remote.state()["instances"], "remote guest cleanup")
+        remote.ids.clear()
+        self.request("POST", f"/api/instances/{local_id}/stop", {}, 202)
+        self.stopped(local_id)
+
+    def run(self, remote, ssh_port):
         self.target = http.server.HTTPServer((LOOPBACK, 0), LocalTarget)
         self.target.nonce, self.target.hits = secrets.token_hex(16), 0
         self.thread = threading.Thread(target=self.target.serve_forever, daemon=True)
         self.thread.start()
 
-        a, b = self.create("lab-a"), self.create("lab-b")
+        a, b = self.create("lab-a"), self.create("lab-b", "isolated")
         first, second = self.boot(a), self.boot(b)
         check(first != second, "guest boot IDs must be unique")
+        self.probe(a, True)
         self.probe(b, False)
-        ok("two independent 1 vCPU / 768 MiB guests, SSH and isolated egress blocked")
+        ok("two independent guests: default NAT reaches private HTTP; explicit isolation blocks it")
         self.request("POST", "/api/instances/" + b + "/stop", {}, 202)
         self.stopped(b)
         reserved = {v["sshPort"] for v in self.state()["instances"]}
@@ -367,9 +531,12 @@ class Lab:
         self.stopped(b)
         check(not listeners(extra), "forward remained after shutdown")
 
-        self.configure(b, "nat", extra)
-        self.batch("start", [b])
+        self.request("POST", "/api/instances/" + b + "/start-online", {"confirmInstance": a}, 403)
+        check(self.current(b)["network"] == "isolated", "wrong confirmation changed networking")
+        self.request("POST", "/api/instances/" + b + "/start-online", {"confirmInstance": b}, 202)
         boot = self.boot(b)
+        check(self.current(b)["network"] == "nat", "online start failed")
+        ok("isolated guest retained its mode until a matching online start confirmation")
         self.mapped_ssh(b, extra, boot)
         self.probe(b, True)
         ok("NAT reached the private namespace HTTP target only")
@@ -384,6 +551,7 @@ class Lab:
         self.batch("stop", [a, b], skipped=[a])
         self.stopped(a)
         self.stopped(b)
+        self.fleet(remote, ssh_port, a)
         for key in self.ids:
             self.request("DELETE", "/api/instances/" + key, {}, expect=202)
         check(not self.state()["instances"] and not listeners(extra), "lab guests still present")
@@ -422,6 +590,7 @@ def main():
     parser.add_argument("--disposable", action="store_true")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--image", type=Path, required=True)
+    parser.add_argument("--sshd", type=Path, required=True)
     args = parser.parse_args()
     guard(args)
     os.umask(0o077)
@@ -429,14 +598,25 @@ def main():
         raise Failure("lab interrupted or timed out")
     for sig in [signal.SIGTERM, signal.SIGINT, signal.SIGALRM]:
         signal.signal(sig, stop)
-    signal.alarm(21 * 60)
+    signal.alarm(28 * 60)
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="meadow-lab-") as directory:
         lab = Lab(Path(directory), args)
+        REMOTE_ROOT.mkdir(mode=0o700)
+        remote = Lab(REMOTE_ROOT, args, remote=True)
+        daemon = None
         try:
-            lab.run(args.image)
+            remote.start(args.image)
+            daemon, ssh_port = start_sshd(lab, remote, args.sshd)
+            lab.start(args.image)
+            lab.run(remote, ssh_port)
         finally:
             signal.alarm(0)
             lab.close()
+            remote.close()
+            if daemon and daemon.poll() is None:
+                daemon.terminate()
+                daemon.wait(timeout=5)
+            shutil.rmtree(REMOTE_ROOT)
     ok("temporary test state removed")
 
 

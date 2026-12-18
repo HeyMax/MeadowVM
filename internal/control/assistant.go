@@ -80,4 +80,10 @@ func (a *API) importImage(w http.ResponseWriter, r *http.Request) {
 	}
 	send(w, 200, map[string]bool{"ok": true})
 }
-func (a *API) Close() { a.batches.close(); a.assistant.Close() }
+func (a *API) Close() {
+	if a.fleet != nil {
+		a.fleet.Close()
+	}
+	a.batches.close()
+	a.assistant.Close()
+}

@@ -10,6 +10,8 @@
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/meadow.css">
   <link rel="stylesheet" href="/agents.css">
+  <link rel="stylesheet" href="/fleet.css">
+  <script defer src="/fleet.js"></script>
   <script defer src="/viewer.js"></script>
   <script defer src="/app.js"></script>
   <script defer src="/meadow.js"></script>
@@ -107,6 +109,7 @@
         <button type="button" id="ask-meadow" aria-expanded="false" aria-controls="meadow" disabled><svg class="icon" aria-hidden="true"><use href="#i-meadow"/></svg>问 Meadow</button>
       </div>
     </header>
+    <div id="remote-context" role="status" hidden></div>
     <div id="agent-alert" role="status" aria-live="polite" hidden></div>
     <div id="notice" role="status" hidden></div>
     <main id="main" tabindex="-1"><div class="waiting">正在连接本机…</div></main>

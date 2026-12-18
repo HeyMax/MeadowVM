@@ -36,7 +36,7 @@ async function test(browser) {
       if (!name.startsWith('/api/')) {
         if (name === '/viewer.js') return r.fulfill({ path: path.join(__dirname, 'fake-desktop.js') });
         const file = name === '/' ? 'index.html' : name.slice(1);
-        assert.ok(['index.html', 'style.css', 'app.js', 'meadow.js', 'meadow.css', 'agents.js', 'agents.css', 'mark.svg'].includes(file));
+        assert.ok(['index.html', 'style.css', 'app.js', 'meadow.js', 'meadow.css', 'agents.js', 'agents.css', 'fleet.css', 'fleet.js', 'mark.svg'].includes(file));
         return r.fulfill({
           path: path.resolve(__dirname, '..', file),
           headers: {
@@ -109,7 +109,7 @@ async function test(browser) {
             details: [
               '名称为 studio-' + plan,
               '2 核 · 1.5 GiB 内存 · 8 GiB 系统盘',
-              '默认隔离网络，首次启动会下载桌面软件。',
+              '默认联网（NAT），首次启动由宿主机下载桌面软件。',
             ],
             expiresAt,
             confirmLabel: '确认创建',

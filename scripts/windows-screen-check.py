@@ -28,6 +28,7 @@ with sync_playwright() as pw:
         p.goto(cli("url"),wait_until="networkidle")
         p.locator('#nav a[href="#images"]').click()
         p.locator(".media-row").filter(has_text=iso['name']).get_by_role('button',name='安装系统').click()
+        p.locator('#create-network').select_option('isolated')
         p.locator('dialog input[name="name"]').fill(name)
         p.locator('dialog input[name="cpus"]').fill("2")
         p.locator('dialog input[name="memoryMiB"]').fill("4096")

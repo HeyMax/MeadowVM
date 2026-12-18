@@ -71,7 +71,12 @@ struct PanelProbe {
             return entries
         }
         func press(_ title: String) throws {
-            guard ["guest-network", "guest-query", "guest-refresh", "guest-recover"].contains(title) else {
+            guard
+                [
+                    "guest-network", "guest-query", "guest-refresh", "guest-recover", "guest-change-network",
+                    "guest-cancel-network", "guest-save-network",
+                ].contains(title)
+            else {
                 throw GuestError("测试禁止安装、授权和开机")
             }
             guard let control = controls()[title], control.isEnabled else {
@@ -88,15 +93,18 @@ struct PanelProbe {
         print("UI", view.frame, controls().keys.sorted())
         guard controller.info.available else { throw GuestError(controller.info.reason) }
         guard !controller.license, !controller.canInstall else { throw GuestError("许可误启用") }
+        guard controller.network else { throw GuestError("新建未默认选择 NAT") }
         try press("guest-network")
         try await pause()
-        guard controller.network else { throw GuestError("网络开关未响应") }
-        try render("nat")
-        try press("guest-network")
-        try await pause()
-        guard !controller.network else { throw GuestError("网络开关未恢复") }
+        guard !controller.network else { throw GuestError("无法选择隔离") }
+        try render("isolated")
         try press("guest-refresh")
         try await pause()
+        guard !controller.network else { throw GuestError("刷新丢失显式隔离选择") }
+        try press("guest-network")
+        try await pause()
+        guard controller.network else { throw GuestError("无法重新选择 NAT") }
+        try render("nat")
         guard !FileManager.default.fileExists(atPath: store.home.path) else { throw GuestError("只读阶段写入了目录") }
         guard controls()["guest-install"]?.isEnabled == false else { throw GuestError("安装入口未经同意已启用") }
         print("PASS: native controls, isolation and refresh")
@@ -154,7 +162,54 @@ struct PanelProbe {
         print(
             "PASS: contention, interrupted install, cached-file filtering, replacement detection, storage thresholds, invalid IPSW"
         )
+        let fixture = try NetworkFixture(work: work)
+        defer { try? FileManager.default.removeItem(at: fixture.store.home) }
+        let installed = GuestController(fixture.store)
+        let before = try Data(contentsOf: fixture.store.manifest)
+        view.rootView = GuestWindow(model: installed).background(Color(nsColor: .windowBackgroundColor))
+        try await pause()
+        guard installed.info.installed, !installed.network, installed.machine == nil else {
+            throw GuestError("旧配置被更改")
+        }
+        try render("legacy-offline")
+        try press("guest-change-network")
+        try await pause()
+        guard installed.networkConfirmation == fixture.old, controls()["guest-start"]?.isEnabled == false
+        else { throw GuestError("网络确认时必须禁止启动") }
+        try render("confirm-nat")
+        try press("guest-cancel-network")
+        try await pause()
+        guard try Data(contentsOf: fixture.store.manifest) == before, !installed.network else {
+            throw GuestError("取消后配置有变化")
+        }
+        try press("guest-change-network")
+        try await pause()
+        let owner = try fixture.store.acquire()
+        try press("guest-save-network")
+        try await pause()
+        guard !installed.problem.isEmpty, !installed.network,
+            try Data(contentsOf: fixture.store.manifest) == before
+        else { throw GuestError("并发保护失效") }
+        try owner.close()
+        try press("guest-refresh")
+        try await pause()
+        for connected in [true, false] {
+            try press("guest-change-network")
+            try await pause()
+            try press("guest-save-network")
+            try await pause()
+            guard let updated = try fixture.store.record(), (updated.mac != nil) == connected,
+                installed.network == connected, installed.machine == nil,
+                controls()["guest-start"]?.isEnabled == true
+            else { throw GuestError("关机网络设置未保存") }
+            try render(connected ? "saved-nat" : "saved-isolated")
+        }
+        print(
+            "PASS: offline installed panel, NAT confirmation, cancellation, concurrent lease refusal, NAT and isolation persistence, no VM"
+        )
         guard CommandLine.arguments.contains("--catalog") else { return }
+        view.rootView = GuestWindow(model: controller).background(Color(nsColor: .windowBackgroundColor))
+        try await pause()
         try press("guest-query")
         for _ in 0..<140 {
             try await pause()

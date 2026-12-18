@@ -22,7 +22,7 @@ import (
 	"meadowvm/internal/vm"
 )
 
-const Version = "0.5.0-preview"
+const Version = "0.6.0-preview"
 
 type Host struct {
 	WindowsAccelerator  string `json:"windowsAccelerator"`
@@ -62,14 +62,16 @@ type Image struct {
 	User         string     `json:"user"`
 }
 type Request struct {
-	UseNetKVM   bool   `json:"useNetKVM,omitempty"`
-	Workstation bool   `json:"workstation"`
-	Desktop     bool   `json:"desktop"`
-	Name        string `json:"name"`
-	ImageID     string `json:"imageId"`
-	CPUs        int    `json:"cpus"`
-	MemoryMiB   int    `json:"memoryMiB"`
-	DiskGiB     int    `json:"diskGiB"`
+	// Consumed only on creation. Existing Instance.Network always wins on disk.
+	InitialNetwork string `json:"network,omitempty"`
+	UseNetKVM      bool   `json:"useNetKVM,omitempty"`
+	Workstation    bool   `json:"workstation"`
+	Desktop        bool   `json:"desktop"`
+	Name           string `json:"name"`
+	ImageID        string `json:"imageId"`
+	CPUs           int    `json:"cpus"`
+	MemoryMiB      int    `json:"memoryMiB"`
+	DiskGiB        int    `json:"diskGiB"`
 }
 type Snapshot struct {
 	ID        string    `json:"id"`
@@ -105,6 +107,7 @@ type Instance struct {
 	Snapshots  []Snapshot `json:"snapshots"`
 }
 type State struct {
+	Remote    bool       `json:"remote,omitempty"`
 	Media     []Media    `json:"media"`
 	Backups   []Backup   `json:"backups"`
 	Volumes   []Volume   `json:"volumes"`

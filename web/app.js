@@ -13,6 +13,7 @@ const smallScreen = matchMedia('(max-width: 760px)');
 const accessKey = 'meadowvm.session';
 let accessToken = '', state, connected = false, loggedOut = false, authenticating = true;
 let pendingCreation = null;
+let quickNetwork = 'nat';
 let viewKey, actionBusy = false, pollTask, logTask, toastTimer, eventsRequest;
 let term = '', filter = '', asideRendered = '';
 
@@ -171,7 +172,7 @@ function updateSetupPanel(box, v, tab) {
       '',
       v.setup === 'installing'
         ? '安装期间强制关机会中断安装。'
-        : '首次从 Alpine 官方源下载桌面软件，云主机保持网络隔离。',
+        : '首次安装由宿主机从 Alpine 官方源下载桌面软件。',
     ));
   }
   if (v.status === 'running' && v.setup === 'error') {
@@ -186,7 +187,7 @@ function updateSetupPanel(box, v, tab) {
 function powerButtons(v) {
   const busy = v.workstation && v.setup === 'installing';
   for (const b of main.querySelectorAll('.heading [data-mutate]')) {
-    b.disabled = actionBusy || busy || (b.dataset.action === 'start' && !!state.host.problem);
+    b.disabled = actionBusy || busy || (['start', 'start-online'].includes(b.dataset.action) && !!state.host.problem);
     b.title = busy ? '请等待桌面安装完成。' : '';
   }
 }
@@ -264,7 +265,10 @@ async function api(path, body, method = 'GET', timeout = method === 'GET' ? 9000
   return json;
 }
 function logout() {
+  const wasRemote = state?.remote;
   batchUI.reset();
+  quickNetwork = 'nat';
+  globalThis.Fleet?.clear();
   globalThis.AgentHub?.clear();
   globalThis.MeadowUI?.clear();
   closeDesktop();
@@ -288,16 +292,18 @@ function logout() {
   qs('#connection').className = 'status';
   qs('#nav-count').textContent = '';
   qs('#parent').hidden = true;
-  qs('#title').textContent = '本机控制台';
+  qs('#title').textContent = wasRemote ? '远端控制台' : '本机控制台';
   qs('#host-name').textContent = '本机';
   qs('#host-system').textContent = '未登录';
   main.replaceChildren(
     div(
       'center login',
       icon('lock'),
-      title('请从本机打开控制台'),
-      sub('在运行 MeadowVM 的电脑上打开终端，执行下面的命令重新登录。'),
-      command('meadowvm open'),
+      title(wasRemote ? '远端会话已结束' : '请从本机打开控制台'),
+      wasRemote
+        ? sub('请回到原来的本机控制台，在「宿主机」中重新打开远端。')
+        : sub('在运行 MeadowVM 的电脑上打开终端，执行下面的命令重新登录。'),
+      !wasRemote && command('meadowvm open'),
     ),
   );
 }
@@ -347,6 +353,7 @@ function refresh(manual = false) {
     if (manual) {
       syncMac(true);
       globalThis.AgentHub?.refresh();
+      if (route().page === 'host') globalThis.Fleet?.reload();
       refreshEvents();
       toast('已同步最新状态');
     }
@@ -384,6 +391,7 @@ function render() {
     pendingCreation = null;
   }
   const vm = actual || (pendingCreation?.vm.id === r.id ? pendingCreation?.vm : null);
+  globalThis.Fleet?.sync(r.page);
   const navPage = r.page === 'vm' ? 'home' : r.page;
   qs('#title').textContent = r.page === 'vm' ? (vm?.name || '云主机详情') : ({
     home: '云主机',
@@ -394,14 +402,14 @@ function render() {
     events: '事件日志',
     agents: 'Agent 接入',
   })[r.page];
-  document.title = qs('#title').textContent + ' · MeadowVM';
+  document.title = (state.remote ? '远端 · ' + host.name + ' · ' : '') + qs('#title').textContent + ' · MeadowVM';
   qs('#parent').hidden = r.page !== 'vm';
   qs('#host-name').textContent = host.name || '本机';
   qs('#host-name').title = host.name || '';
   qs('#host-system').textContent = [os(host.os), host.arch].filter(Boolean).join(' · ');
   qs('#nav-count').textContent = instances.length || '';
   qs('#nav-create').disabled = actionBusy || !!host.problem || !(usableImages().length || media.length);
-  qs('#connection').textContent = host.problem ? '环境异常' : '本机在线';
+  qs('#connection').textContent = host.problem ? '环境异常' : state.remote ? '远端在线' : '本机在线';
   qs('#connection').className = 'status ' + (host.problem ? 'error' : 'ready');
   qs('#notice').hidden = !host.problem || r.page === 'host';
   qs('#notice').replaceChildren();
@@ -451,6 +459,7 @@ function render() {
   }
   const nextKey = JSON.stringify([
     r,
+    state.remote,
     host,
     images,
     media,
@@ -524,7 +533,7 @@ function stats() {
     ),
     item('chip', '已分配 vCPU', String(cpu), ' / ' + host.cpus + ' 核'),
     item('ram', '已分配内存', ram ? mem(ram) : '0', ' / ' + mem(host.memoryMiB)),
-    item('disk', '本机可用空间', gib(host.freeDiskGiB), ''),
+    item('disk', state.remote ? '远端可用空间' : '本机可用空间', gib(host.freeDiskGiB), ''),
   );
 }
 function enabled(b, ok, reason = '') {
@@ -1140,7 +1149,7 @@ function home() {
     });
     const native = button('open-mac', 'macOS 实验环境', 'auto', 'text-link custom-create');
     native.id = 'home-mac';
-    native.hidden = !macState?.available || !!macFailure;
+    native.hidden = !!state.remote || !macState?.available || !!macFailure;
     const hero = div(
       'center hero',
       qs('#art').content.cloneNode(true),
@@ -1151,6 +1160,7 @@ function home() {
             Math.max(8, server.minDiskGiB || 2) + ' GiB 系统盘',
         )
         : sub('导入本机 ISO 文件即可安装系统。'),
+      !host.problem && server && networkChoice(true),
       host.problem
         ? div('actions', link('#host', 'btn primary', '检查运行环境', icon('arrow')))
         : div('actions quick-actions', alpine && createDesktop, server && createServer, linkISO),
@@ -1162,7 +1172,7 @@ function home() {
             gib(Math.max(8, alpine.minDiskGiB || 0)) + ' 系统盘',
         )
         : server && el('small', 'hero-help', '默认创建命令行服务器。图形系统可用 ISO 安装。'),
-      alpine && el('small', 'hero-install', '首次需从 Alpine 官方源下载桌面软件，云主机保持网络隔离。'),
+      alpine && el('small', 'hero-install', '首次安装由宿主机从 Alpine 官方源下载桌面软件。'),
       div(
         'actions quick-links',
         (server || installers().length > 0) && !host.problem &&
@@ -1507,7 +1517,7 @@ function linuxSection() {
 }
 let macState = null, macLoading = false, macTimestamp = 0, macTimer = 0, macFailure = '';
 function syncMac(force = false) {
-  if (!state || !connected || loggedOut || macLoading) return;
+  if (!state || state.remote || !connected || loggedOut || macLoading) return;
   const r = route();
   if (
     r.page !== 'images' && !(r.page === 'home' && state.host.os === 'darwin' && state.host.arch === 'arm64')
@@ -1531,6 +1541,10 @@ function syncMac(force = false) {
 function macSection() {
   const section = el('section', 'platform-section');
   section.id = 'os-macos';
+  if (state.remote) {
+    section.append(el('h3', '', 'macOS 实验环境'), sub('请在远端 Mac 上直接打开原生面板。'));
+    return section;
+  }
   const available = macState?.available && !macFailure;
   const description = macFailure ||
     (available
@@ -1567,11 +1581,12 @@ function macSection() {
 function refreshMacElements() {
   if (qs('#os-macos')) qs('#os-macos').replaceWith(macSection());
   const home = qs('#home-mac');
-  if (home) home.hidden = !macState?.available || !!macFailure;
+  if (home) home.hidden = !!state.remote || !macState?.available || !!macFailure;
   const badge = qs('#mac-availability');
   if (badge) badge.textContent = macState?.available && !macFailure ? '原生面板' : 'Apple 芯片 Mac';
 }
 function openMac() {
+  if (state?.remote) return;
   if (!macState?.available || macFailure) {
     toast('请先在镜像库检查 macOS 组件。', true);
     return;
@@ -1623,7 +1638,7 @@ function driverCard() {
     sub(ready ? 'VirtIO 驱动盘已就绪。新建 Windows 时可随安装盘一起挂载。'
       : '若安装时找不到网络，可先准备一张只读 NetKVM 驱动盘。'),
     el('small', '', ready
-      ? '在 Windows 联网页选择「安装驱动程序」，浏览 NETKVMARM64 光盘。需要上网时，关机后在网络设置中启用 NAT。'
+      ? '在 Windows 联网页选择「安装驱动程序」，浏览 NETKVMARM64 光盘。联网需要网卡驱动和 NAT 网络。'
       : '只从 Fedora 下载并校验约 500 KB 的驱动文件。不会更改现有主机或开启网络。'));
   return div('secure-card', icon('cd'), info, !ready &&
     enabled(mutate(button('prepare-driver', '准备网卡驱动', 'download', 'btn compact')), !actionBusy));
@@ -1684,11 +1699,12 @@ function hostInfo() {
     div(
       'identity head',
       div('glyph', icon('server')),
-      div('row-title', title(h.name || '本机'), span('muted', 'MeadowVM ' + (h.version || ''))),
+      div('row-title', title(h.name || '宿主机'), span('muted', (state.remote ? '当前远端' : '本机') + ' · MeadowVM ' + (h.version || ''))),
     ),
     h.problem ? note(h.problem) : null,
     h.windowsProblem ? note('Windows 依赖未就绪。' + h.windowsProblem) : null,
     stats(),
+    globalThis.Fleet?.panel(),
     secureBootCard(),
     group(
       '运行环境',
@@ -1704,8 +1720,8 @@ function hostInfo() {
         icon('shield'),
         div(
           '',
-          el('strong', '', '默认隔离网络'),
-          sub('默认禁止出站，关机后可在云主机概览中改为 NAT。SSH 和自定义 TCP 映射只监听 127.0.0.1。'),
+          el('strong', '', '新建云主机默认联网（NAT）'),
+          sub('可访问外网、宿主机和局域网，不继承宿主机代理。已有主机保留原设置，关机后可改为隔离。SSH 和 TCP 映射仅监听宿主机的 127.0.0.1。'),
         ),
       ),
     ),
@@ -1725,6 +1741,9 @@ function detail(v, tab, currentLog) {
     ctas.append(vmButton(v, 'restart', '重启', 'refresh'), vmButton(v, 'stop', '关机', 'stop'));
   } else if (v.status === 'stopped' || v.status === 'error') {
     ctas.append(enabled(vmButton(v, 'start', '启动', 'play', 'btn primary'), !state.host.problem));
+    if (canStartOnline(v)) {
+      ctas.append(enabled(vmButton(v, 'start-online', '联网启动', 'arrow'), !state.host.problem));
+    }
   }
   const tabs = { overview: '概览' };
   if (graphical(v)) tabs.desktop = '桌面';
@@ -2049,11 +2068,37 @@ function nextName(prefix = 'cloud') {
   while (state.instances.some((v) => v.name === prefix + '-' + n)) n++;
   return prefix + '-' + n;
 }
+function networkChoice(quick = false) {
+  const select = el('select');
+  select.name = 'network';
+  select.id = quick ? 'quick-network' : 'create-network';
+  select.add(new Option('允许联网 · NAT', 'nat'));
+  select.add(new Option('禁止出站 · 隔离', 'isolated'));
+  select.value = quickNetwork;
+  select.disabled = actionBusy;
+  const hint = el('small');
+  hint.id = select.id + '-hint';
+  hint.setAttribute('aria-live', 'polite');
+  select.setAttribute('aria-describedby', hint.id);
+  const explain = () => {
+    hint.textContent = select.value === 'nat'
+      ? '可访问外网、宿主机和局域网，不继承宿主机代理。'
+      : '禁止主动联网，仍可使用桌面和宿主机上的端口映射。';
+  };
+  select.addEventListener('change', () => {
+    if (quick) quickNetwork = select.value;
+    explain();
+  });
+  explain();
+  return div('create-network' + (quick ? ' quick-network' : ''),
+    el('label', '', span('', '网络'), select), hint);
+}
 function quickDesktop() {
   const image = usableImage(workstationImage);
   if (!image || state.host.problem || actionBusy) return;
   launch({
     name: nextName('studio'),
+    network: quickNetwork,
     imageId: image.id,
     cpus: 2,
     memoryMiB: Math.max(1536, image.minMemoryMiB || 0),
@@ -2077,6 +2122,7 @@ function followCreation(id, deadline) {
 }
 function launch(payload) {
   send('/api/instances', payload, '已提交创建请求', 'POST', (v) => {
+    quickNetwork = 'nat';
     term = '';
     filter = '';
     viewKey = null;
@@ -2113,6 +2159,7 @@ function quickCreate() {
   if (!image || state.host.problem || actionBusy) return;
   launch({
     name: nextName(),
+    network: quickNetwork,
     imageId: image.id,
     cpus: 1,
     memoryMiB: Math.max(1024, image.minMemoryMiB || 0),
@@ -2159,13 +2206,14 @@ function create(imageId) {
       el('small', '', '可查看启动画面和终端，不安装桌面环境。'),
     ),
   );
+  const network = networkChoice();
   const netkvm = el('input');
   netkvm.type = 'checkbox';
   netkvm.name = 'useNetKVM';
   netkvm.checked = hasNetKVM();
   const nicRow = el('label', 'consent display-choice', netkvm,
     div('row-title', el('strong', '', '使用 VirtIO 网卡并挂载驱动光盘'),
-      el('small', '', '在 Windows 联网页选择安装驱动。默认仍为隔离网络。')));
+      el('small', '', '在 Windows 联网页选择安装驱动，网络模式由上方选项决定。')));
   const message = div('network compact');
   const label = field('系统镜像', source);
   const sourceBox = div('', label, help);
@@ -2189,6 +2237,7 @@ function create(imageId) {
     field('主机名称', name, '以小写字母开头，可含数字和短横线，最长 40 位。'),
     sourceBox,
     resources,
+    network,
     desktopRow,
     nicRow,
     message,
@@ -2218,15 +2267,15 @@ function create(imageId) {
     label.querySelector('span').textContent = iso ? '安装盘' : '系统镜像';
     source.disabled = workstation;
     const body = workstation
-      ? '开源轻量 Linux 桌面，图形加速能力有限。首次需从 Alpine 官方源下载桌面软件，云主机保持网络隔离。'
+      ? '首次安装由宿主机从 Alpine 官方源下载桌面软件。图形加速能力有限。'
       : win
       ? windowsMode() +
         'Windows 至少需要 2 核、4 GiB 内存和 64 GiB 磁盘。不保证 3D 加速，暂不支持快照、备份和数据云盘。'
       : iso
-      ? '默认网络隔离，请在「桌面」中离线安装系统。'
+      ? '从「桌面」中安装系统。使用不熟悉的安装盘时，建议选择隔离。'
       : image?.id.startsWith('ubuntu-26.04-')
-      ? '通过 SSH 登录，默认隔离网络。Ubuntu 26.04 首次启动会等待网络就绪，可能需要两到四分钟。建议至少 8 GiB 磁盘。'
-      : '通过 SSH 使用命令行，系统将自动配置密钥。默认禁止出站。';
+      ? '通过 SSH 登录。Ubuntu 26.04 在隔离模式下首次启动可能需要两到四分钟。建议至少 8 GiB 磁盘。'
+      : '通过 SSH 使用命令行，系统将自动配置密钥。';
     message.replaceChildren(icon(win ? 'alert' : workstation ? 'auto' : 'shield'), sub(body));
     for (
       const [control, min, preset] of [[cpu, win ? 2 : 1, iso ? 4 : workstation ? 2 : 1], [
@@ -2319,6 +2368,7 @@ function create(imageId) {
       cpus: cpu.valueAsNumber,
       memoryMiB: ram.valueAsNumber,
       diskGiB: disk.valueAsNumber,
+      network: network.querySelector('select').value,
     };
     if (iso?.windows && !nicRow.hidden && netkvm.checked) {
       if (!hasNetKVM()) { formError('驱动光盘已改变，请重新选择。'); return; }
@@ -2569,6 +2619,9 @@ document.addEventListener('click', (event) => {
       break;
     case 'start':
       if (v) send(apiVM(v) + '/start', {}, '正在启动云主机');
+      break;
+    case 'start-online':
+      if (canStartOnline(v)) startOnline(v);
       break;
     case 'snapshot':
       if (v) snapshot(v);
@@ -2862,6 +2915,24 @@ function canConfigure(v) {
 function networkName(v) {
   return v.network === 'nat' ? '允许联网 · NAT' : '仅本机访问 · 隔离';
 }
+function canStartOnline(v) {
+  return v?.status === 'stopped' && v.network === 'isolated' && !v.shutdownPending && v.setup !== 'installing';
+}
+function startOnline(v) {
+  showForm('允许「' + v.name + '」联网并启动？',
+    div('form-content',
+      sub('仅将这台云主机改为 NAT 并启动。下次启动也会联网，关机后可在概览中恢复隔离。'),
+      note('允许访问外网、宿主机和局域网，不继承宿主机代理。只为可信系统开启。'),
+      v.windows && sub('Windows 还需安装对应网卡驱动。本次不更改网卡或驱动盘。')),
+    '确认联网启动', () => {
+      const current = getVM(v.id);
+      if (!canStartOnline(current) || current.name !== v.name || current.createdAt !== v.createdAt || state.host.problem) {
+        formError('主机状态已变化，请关闭窗口并重新检查。');
+        return;
+      }
+      send(apiVM(v) + '/start-online', {confirmInstance: v.id}, '已请求联网启动');
+    });
+}
 function networkInfo(v, editable) {
   const rows = (v.ports || []).map((p) =>
     div(
@@ -2872,7 +2943,7 @@ function networkInfo(v, editable) {
     )
   );
   const explain = v.network === 'nat'
-    ? '允许访问外网、宿主机和局域网。实际能否联网取决于客机驱动和上游网络。'
+    ? '允许访问外网、宿主机和局域网，不继承宿主机代理。实际联网取决于客机驱动和上游网络。'
     : v.iso
     ? '可以打开桌面。客机不能主动上网，网络服务需在客机内开启。'
     : rows.length

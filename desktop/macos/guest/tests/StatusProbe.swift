@@ -27,6 +27,21 @@ enum StatusProbe {
             precondition(p.terminationStatus == 0 && data.last == 10 && !data.dropLast().contains(10))
             return try JSONDecoder().decode(GuestInfo.self, from: data)
         }
+        let license = "--accept-apple-license"
+        for source in [["--install-latest"], ["--install-file", "/fixture.ipsw"]] {
+            precondition(InstallationOptions(source + [license])?.network == .nat)
+            precondition(
+                InstallationOptions(source + ["--network", "isolated", license])?.network == .isolated)
+            precondition(InstallationOptions(source + [license, "--network", "nat"])?.network == .nat)
+            for invalid in [
+                ["--network", "isolated"], [license, "--network", "natt"], [license, "--network"],
+                [license, "--network", "isolated", "--network", "nat"], [license, license],
+            ] {
+                precondition(InstallationOptions(source + invalid) == nil)
+            }
+        }
+        print("PASS: CLI defaults to NAT, explicit isolated accepted, bad/missing/duplicate flags rejected")
+        try NetworkFixture(work: base).tests()
         let first = try status(store.home)
         precondition(!first.installed && !first.running && !first.installing && first.progress == 0)
         precondition(!files.fileExists(atPath: store.home.path))

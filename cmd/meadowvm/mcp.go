@@ -69,9 +69,10 @@ func (s aiScope) tools() []object {
 	str := object{"type": "string"}
 	add("environment_list", "读取本机环境规格和镜像、实例状态，不返回令牌、SSH 路径或日志。", object{}, nil, true)
 	if s.client != "" {
-		add("environment_propose", "Submit one VM change for human review in MeadowVM. Never executes or approves it. For create, provide name and an exact Linux imageId or imported Windows media ID from environment_list. Windows boots an installer only. Use workstation=true only for Alpine desktop. Other actions require instanceId, resize uses cpus or memoryMiB. Never send secrets.", object{
-			"action": object{"type": "string", "enum": []string{"create", "start", "stop", "restart", "resize", "snapshot", "backup"}},
-			"name":   str, "imageId": str, "instanceId": str, "workstation": object{"type": "boolean"},
+		add("environment_propose", "Submit one VM change for human review in MeadowVM. Never executes or approves it. For create, provide name and an exact Linux imageId or imported Windows media ID from environment_list. New guests use NAT by default, which permits access to the LAN and host. Choose network=isolated to restrict egress. Windows boots an installer only. Use workstation=true only for Alpine desktop. Other actions require instanceId, resize uses cpus or memoryMiB. Never send secrets.", object{
+			"network": object{"type": "string", "enum": []string{"nat", "isolated"}},
+			"action":  object{"type": "string", "enum": []string{"create", "start", "stop", "restart", "resize", "snapshot", "backup"}},
+			"name":    str, "imageId": str, "instanceId": str, "workstation": object{"type": "boolean"},
 			"cpus": object{"type": "integer", "minimum": 1, "maximum": 8}, "memoryMiB": object{"type": "integer", "minimum": 512, "maximum": 16384}, "diskGiB": object{"type": "integer", "minimum": 2, "maximum": 256},
 		}, []string{"action"}, false)
 		add("environment_request_status", "Check one proposal by requestId. Pending requires a human decision in MeadowVM. Never approve a request yourself.", object{"requestId": str}, []string{"requestId"}, true)
@@ -168,7 +169,7 @@ func (s aiScope) call(name string, args json.RawMessage) (object, error) {
 		}
 		var list = []object{}
 		for _, v := range state.Instances {
-			list = append(list, object{"id": v.ID, "name": v.Name, "imageId": v.ImageID, "status": v.Status, "desktop": v.Desktop, "windows": v.Windows, "secureBootConfigured": v.SecureBoot, "installerAttached": v.MediaAttached, "setup": v.Setup, "sshReady": !v.ISO && v.Ready, "memoryMiB": v.MemoryMiB, "cpus": v.CPUs, "diskGiB": v.DiskGiB})
+			list = append(list, object{"id": v.ID, "name": v.Name, "imageId": v.ImageID, "network": v.Network, "status": v.Status, "desktop": v.Desktop, "windows": v.Windows, "secureBootConfigured": v.SecureBoot, "installerAttached": v.MediaAttached, "setup": v.Setup, "sshReady": !v.ISO && v.Ready, "memoryMiB": v.MemoryMiB, "cpus": v.CPUs, "diskGiB": v.DiskGiB})
 		}
 		media := []object{}
 		for _, im := range state.Media {
@@ -187,6 +188,12 @@ func (s aiScope) call(name string, args json.RawMessage) (object, error) {
 		if e = strictArgs(args, &req); e != nil {
 			return nil, e
 		}
+		// Preserve the historical direct-management grant: it bypasses
+		// interactive review and must not silently acquire network rights.
+		if req.InitialNetwork != "" && req.InitialNetwork != "isolated" {
+			return nil, errors.New("直接管理模式只允许隔离环境，请通过控制台确认联网方案")
+		}
+		req.InitialNetwork = "isolated"
 		var v cloud.Instance
 		if e = c.request("POST", "/api/instances", req, &v); e != nil {
 			return nil, e

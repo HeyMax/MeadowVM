@@ -41,7 +41,22 @@ func (m *Manager) admit(r Request, except string) error {
 	}
 	return nil
 }
+func CreationNetwork(value string) (string, error) {
+	switch value {
+	case "", "nat":
+		return "nat", nil
+	case "isolated":
+		return value, nil
+	default:
+		return "", errors.New("网络模式必须为 nat 或 isolated")
+	}
+}
 func (m *Manager) Create(r Request) (Instance, error) {
+	network, e := CreationNetwork(r.InitialNetwork)
+	if e != nil {
+		return Instance{}, e
+	}
+	r.InitialNetwork = ""
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if r.Workstation {
@@ -97,7 +112,7 @@ func (m *Manager) Create(r Request) (Instance, error) {
 	if err != nil {
 		return Instance{}, err
 	}
-	v := &Instance{SecureBoot: media.Windows, ISO: isISO, MediaAttached: isISO, Windows: media.Windows, Network: "isolated", Ports: []vm.Port{}, ID: "v-" + Token(6), Request: r, CreatedAt: time.Now().UTC(), SSHPort: port, Snapshots: []Snapshot{}, Status: "creating"}
+	v := &Instance{SecureBoot: media.Windows, ISO: isISO, MediaAttached: isISO, Windows: media.Windows, Network: network, Ports: []vm.Port{}, ID: "v-" + Token(6), Request: r, CreatedAt: time.Now().UTC(), SSHPort: port, Snapshots: []Snapshot{}, Status: "creating"}
 	if withNIC {
 		v.WindowsNIC = "virtio"
 		v.DriverImageID = NetKVMID
@@ -147,12 +162,23 @@ func (m *Manager) actionLocked(id, op string) (<-chan error, error) {
 		return nil, err
 	}
 	switch op {
-	case "start":
+	case "start", "start-online":
+		if op == "start-online" && (v.Status != "stopped" || v.Network != "isolated") {
+			return nil, errors.New("仅已关机的隔离实例可以联网启动")
+		}
 		if live {
 			return nil, errors.New("云主机已在运行")
 		}
 		if err = m.admit(v.Request, id); err != nil {
 			return nil, err
+		}
+		if op == "start-online" {
+			next := *v
+			next.Network = "nat"
+			if err = m.save(&next); err != nil {
+				return nil, err
+			}
+			v.Network = "nat"
 		}
 		v.Status = "starting"
 	case "stop", "restart", "force-stop", "stop-setup":
@@ -292,7 +318,7 @@ func (m *Manager) queue(v *Instance, op string, snap Snapshot) <-chan error {
 		s := m.spec(item)
 		var err error
 		switch op {
-		case "create", "start":
+		case "create", "start", "start-online":
 			err = m.boot(ctx, item)
 		case "stop-setup":
 			err = vm.StopSetup(ctx, s)
@@ -312,11 +338,14 @@ func (m *Manager) queue(v *Instance, op string, snap Snapshot) <-chan error {
 		if (op == "stop" || op == "stop-setup") && !live && stateErr == nil && errors.Is(err, vm.ErrPowerPending) {
 			err = nil
 		}
-		if err == nil && (op == "create" || op == "start" || op == "restart") && !live {
+		if err == nil && (op == "create" || op == "start" || op == "start-online" || op == "restart") && !live {
 			err = errors.New("虚拟机启动后已退出，请检查日志")
 		}
 		m.mu.Lock()
 		defer m.mu.Unlock()
+		if op == "start-online" && !live && stateErr == nil && err != nil {
+			v.Network = "isolated"
+		}
 		if err == nil && op == "snapshot-create" {
 			v.Snapshots = append(v.Snapshots, snap)
 		}

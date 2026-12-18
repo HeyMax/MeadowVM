@@ -58,7 +58,7 @@ func usage() {
   meadowvm serve                 前台运行
   meadowvm down                  停止控制面，保留正在运行的云主机
   meadowvm ls | status           查看云主机或完整状态 JSON
-  meadowvm create NAME [CPU MiB GiB] [--image ID] [--desktop|--workstation]
+  meadowvm create NAME [CPU MiB GiB] [--image ID] [--network nat|isolated] [--desktop|--workstation]
   meadowvm media | import FILE.iso [--windows]
   meadowvm desktop NAME | screenshot NAME FILE.png
   meadowvm windows-network NAME e1000e|virtio ISO_ID|- isolated|nat [--allow-nat]
@@ -149,6 +149,8 @@ func run(args []string) error {
 		return fmt.Errorf("未连接到本机控制面，请运行 meadowvm up（%w）", err)
 	}
 	switch op {
+	case "node":
+		return node(cl, args[1:])
 	case "open", "url":
 		return cl.open(op == "url")
 	case "down":
@@ -224,6 +226,12 @@ func run(args []string) error {
 				r.CPUs = 2
 			case "--desktop":
 				r.Desktop = true
+			case "--network":
+				i++
+				if i >= len(args) || r.InitialNetwork != "" || (args[i] != "isolated" && args[i] != "nat") {
+					return errors.New("请指定一次 --network nat 或 --network isolated")
+				}
+				r.InitialNetwork = args[i]
 			case "--image":
 				i++
 				if i >= len(args) {
@@ -259,7 +267,7 @@ func run(args []string) error {
 			r.MemoryMiB, _ = strconv.Atoi(args[3])
 			r.DiskGiB, _ = strconv.Atoi(args[4])
 		} else if len(args) != 2 {
-			return errors.New("meadowvm create NAME [CPU MiB GiB] [--image ID] [--desktop|--workstation]")
+			return errors.New("meadowvm create NAME [CPU MiB GiB] [--image ID] [--network nat|isolated] [--desktop|--workstation]")
 		}
 		var v cloud.Instance
 		if e := cl.request("POST", "/api/instances", r, &v); e != nil {
@@ -569,6 +577,9 @@ func serve() error {
 	defer local.Close()
 	ep := endpoint{l.Addr().String(), cloud.Token(32)}
 	api := control.New(m, ep.Host, ep.Key)
+	if e := api.EnableFleet(dir); e != nil {
+		log.Print("宿主机登记文件不可用，已禁用远端管理。请检查 hosts.json 和 node.id。")
+	}
 	defer api.Close()
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()

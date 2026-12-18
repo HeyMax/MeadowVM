@@ -14,7 +14,8 @@ final class GuestController: NSObject, ObservableObject, @preconcurrency VZVirtu
     @Published private(set) var hasFragments = false
     @Published private(set) var heldElsewhere = false
     @Published var captureKeys = false
-    @Published var network = false
+    @Published var network = true
+    @Published private(set) var networkConfirmation: GuestRecord?
     @Published var license = false
     @Published var message = ""
     @Published var problem = ""
@@ -22,6 +23,7 @@ final class GuestController: NSObject, ObservableObject, @preconcurrency VZVirtu
     @Published var machine: VZVirtualMachine?
     @Published var availableSpace: UInt64
     let store: GuestStore
+    private var displayedRecord: GuestRecord?
     private var lease: FileHandle?
     private var installationActivity: NSObjectProtocol?
     private var installer: VZMacOSInstaller?
@@ -58,6 +60,7 @@ final class GuestController: NSObject, ObservableObject, @preconcurrency VZVirtu
 
     func reload() {
         guard phase == .idle else { return }
+        networkConfirmation = nil
         info = store.status()
         availableSpace = store.freeSpace()
         heldElsewhere = (try? store.busy()) == true
@@ -81,7 +84,8 @@ final class GuestController: NSObject, ObservableObject, @preconcurrency VZVirtu
         if info.running || info.installing || heldElsewhere {
             problem = info.installing ? "" : "此实验环境正在运行，请回到已打开的窗口操作。"
         }
-        if let record = try? store.record() {
+        displayedRecord = try? store.record()
+        if let record = displayedRecord {
             network = record.mac != nil
             version = record.version
         }
@@ -94,6 +98,37 @@ final class GuestController: NSObject, ObservableObject, @preconcurrency VZVirtu
     }
     var canInstall: Bool {
         canChange && !info.installed && selected != nil && license && availableSpace > 0
+    }
+
+    func proposeNetworkChange() {
+        guard canChange, info.installed, machine == nil, networkConfirmation == nil else { return }
+        do {
+            guard let record = try store.record(), record == displayedRecord, try !store.busy() else {
+                throw GuestError("配置已更新或正在使用，请关机后再试。")
+            }
+            networkConfirmation = record
+            message = ""
+            problem = ""
+        } catch {
+            reload()
+            problem = error.localizedDescription
+        }
+    }
+
+    func cancelNetworkChange() { networkConfirmation = nil }
+
+    func confirmNetworkChange() {
+        guard canChange, info.installed, machine == nil, let expected = networkConfirmation else { return }
+        networkConfirmation = nil
+        let enabled = expected.mac == nil
+        do {
+            try store.setNetwork(enabled, expected: expected)
+            reload()
+            message = enabled ? "已保存 NAT 设置，下次启动时联网。" : "已保存隔离设置，下次启动时保持离线。"
+        } catch {
+            reload()
+            problem = error.localizedDescription
+        }
     }
 
     func useCached(_ capture: RestoreFile) {
@@ -112,7 +147,7 @@ final class GuestController: NSObject, ObservableObject, @preconcurrency VZVirtu
         return "\(info.model) · \(host.activeProcessorCount) 核 · \(host.physicalMemory / GiB) GiB 内存"
     }
     var guestSummary: String {
-        if let spec = try? store.record() { return specText(spec) }
+        if let spec = displayedRecord { return specText(spec) }
         if let selected, let spec = try? GuestConfiguration.suggested(for: selected, network: network) {
             return specText(spec)
         }
@@ -208,16 +243,16 @@ final class GuestController: NSObject, ObservableObject, @preconcurrency VZVirtu
 
     // Explicit local CLI requests use the same compatibility, lease and
     // no-overwrite checks as the native panel, without synthesizing UI clicks.
-    func installFromCommand(_ file: URL?, acceptAppleLicense: Bool) async throws {
+    func installFromCommand(_ file: URL?, acceptAppleLicense: Bool, network: Bool) async throws {
         guard acceptAppleLicense else { throw GuestError("需要显式接受 Apple 软件许可。") }
         guard canChange, !info.installed else {
             throw GuestError(problem.isEmpty ? "已有 macOS 实验环境，拒绝覆盖。" : problem)
         }
+        self.network = network
         check(file)
         while phase == .looking { try await Task.sleep(nanoseconds: 200_000_000) }
         guard let image = selected else { throw GuestError(problem) }
         guard !space.low else { throw GuestError(space.advice + " 请改用原生面板检查空间。") }
-        network = false
         beginInstallation(image)
     }
 
@@ -401,11 +436,13 @@ final class GuestController: NSObject, ObservableObject, @preconcurrency VZVirtu
     }
 
     func start() {
-        guard canChange, info.installed else { return }
+        guard canChange, info.installed, networkConfirmation == nil else { return }
         problem = ""
         do {
             lease = try store.acquire()
-            guard let record = try store.record() else { throw GuestError("缺少已安装系统的记录。") }
+            guard let record = try store.record(), record == displayedRecord else {
+                throw GuestError("虚拟机配置已更新，请核对网络设置后重新启动。")
+            }
             let vm = try GuestConfiguration.machine(record, store: store, installing: false)
             version = record.version
             phase = .starting

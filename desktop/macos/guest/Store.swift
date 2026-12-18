@@ -24,7 +24,7 @@ struct GuestInfo: Codable {
     var error = ""
 }
 
-struct GuestRecord: Codable {
+struct GuestRecord: Codable, Equatable {
     let folder: String
     let version: String
     let build: String
@@ -33,7 +33,10 @@ struct GuestRecord: Codable {
     let cpu: Int
     let memory: UInt64
     let disk: UInt64
-    let mac: String?
+    var mac: String?
+    // A disabled adapter must stay offline even with a previous helper that
+    // only interprets "mac". Retain its address separately for the next enable.
+    var disconnectedMAC: String?
 }
 
 struct Activity: Codable {
@@ -110,7 +113,19 @@ struct GuestStore {
     var manifest: URL { root.appendingPathComponent("installed.json") }
     var activity: URL { root.appendingPathComponent("activity.json") }
 
-    init(home: URL? = nil) {
+    enum Hardware { case invalid, unsupported, compatible }
+    private let inspect: @Sendable (GuestRecord) -> Hardware
+
+    init(
+        home: URL? = nil,
+        inspect: @escaping @Sendable (GuestRecord) -> Hardware = { item in
+            guard VZMacMachineIdentifier(dataRepresentation: item.identifier) != nil,
+                let model = VZMacHardwareModel(dataRepresentation: item.hardware)
+            else { return .invalid }
+            return model.isSupported ? .compatible : .unsupported
+        }
+    ) {
+        self.inspect = inspect
         let env = ProcessInfo.processInfo.environment["MEADOWVM_HOME"] ?? ""
         self.home =
             home
@@ -207,7 +222,7 @@ struct GuestStore {
         s.st_mode & S_IFMT == S_IFREG && s.st_nlink == 1 && s.st_uid == geteuid() && s.st_mode & 0o022 == 0
     }
 
-    private func read<T: Decodable>(_ url: URL, _ kind: T.Type) throws -> T? {
+    private func bytes(_ url: URL) throws -> Data? {
         let fd = open(url.path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK)
         if fd < 0 {
             if errno == ENOENT { return nil }
@@ -217,8 +232,14 @@ struct GuestStore {
         defer { try? handle.close() }
         var info = stat()
         guard fstat(fd, &info) == 0, regular(info), (1...131072).contains(info.st_size),
-            let data = try handle.read(upToCount: 131072),
-            let value = try? JSONDecoder().decode(kind, from: data)
+            let data = try handle.read(upToCount: 131072), data.count == info.st_size
+        else { throw GuestError("实验环境配置不完整或不安全。原有文件已保留。") }
+        return data
+    }
+
+    private func read<T: Decodable>(_ url: URL, _ kind: T.Type) throws -> T? {
+        guard let data = try bytes(url) else { return nil }
+        guard let value = try? JSONDecoder().decode(kind, from: data)
         else { throw GuestError("实验环境配置不完整或不安全。原有文件已保留。") }
         return value
     }
@@ -229,8 +250,7 @@ struct GuestStore {
         guard let uuid = UUID(uuidString: item.folder), uuid.uuidString == item.folder,
             item.disk == systemDiskBytes, (1...256).contains(item.cpu),
             item.memory >= GiB, item.memory <= 1024 * GiB,
-            VZMacMachineIdentifier(dataRepresentation: item.identifier) != nil,
-            VZMacHardwareModel(dataRepresentation: item.hardware) != nil
+            inspect(item) != .invalid
         else { throw GuestError("硬件标识或磁盘记录无效，拒绝覆盖。") }
         let folder = root.appendingPathComponent(item.folder, isDirectory: true)
         guard try directory(folder, create: false) else { throw GuestError("找不到实验虚拟机目录。") }
@@ -269,7 +289,7 @@ struct GuestStore {
             let active = try busy()
             info.installed = record != nil
             info.version = record?.version ?? ""
-            if let record, VZMacHardwareModel(dataRepresentation: record.hardware)?.isSupported != true {
+            if let record, inspect(record) != .compatible {
                 info.reason = "这台 Mac 不兼容已安装的虚拟硬件。不会改写原配置。"
                 return info
             }
@@ -310,6 +330,34 @@ struct GuestStore {
             throw GuestError("锁文件不安全。")
         }
         return FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+    }
+
+    // Confirmation is tied to the complete record the user saw. Re-read under
+    // the same exclusive lease as install/start to reject stale or concurrent edits.
+    func setNetwork(_ enabled: Bool, expected: GuestRecord) throws {
+        let owner = try acquire()
+        defer { try? owner.close() }
+        guard let current = try record(), current == expected, inspect(current) == .compatible,
+            let original = try bytes(manifest),
+            try JSONDecoder().decode(GuestRecord.self, from: original) == current,
+            var raw = try JSONSerialization.jsonObject(with: original) as? [String: Any]
+        else { throw GuestError("虚拟机配置已变化。请刷新并重新确认网络。") }
+        if (current.mac != nil) == enabled { return }
+        let address =
+            current.mac ?? current.disconnectedMAC ?? VZMACAddress.randomLocallyAdministered().string
+        guard VZMACAddress(string: address) != nil else { throw GuestError("已保存的网卡地址无效，原配置已保留。") }
+        var next = current
+        next.mac = enabled ? address : nil
+        next.disconnectedMAC = enabled ? nil : address
+        raw["mac"] = next.mac
+        raw["disconnectedMAC"] = next.disconnectedMAC
+        // Preserve fields from newer versions. Only installed.json is the live
+        // configuration. The original creation record, disk and firmware stay intact.
+        let data = try JSONSerialization.data(withJSONObject: raw, options: [.sortedKeys])
+        guard data.count <= 131072, try JSONDecoder().decode(GuestRecord.self, from: data) == next,
+            try bytes(manifest) == original
+        else { throw GuestError("无法安全更新网络，原配置已保留。") }
+        try data.write(to: manifest, options: .atomic)
     }
 
     func publish(_ a: Activity) throws {

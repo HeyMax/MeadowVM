@@ -91,21 +91,44 @@ struct GuestWindow: View {
                 if externalInstall {
                     Text("沿用已确认的配置")
                 } else if model.info.installed {
-                    Text(model.network ? "NAT · 允许出站" : "隔离 · 无网卡")
+                    Text(model.network ? "NAT · 联网" : "隔离 · 无网卡")
+                    if model.networkConfirmation == nil {
+                        GuestButton(id: "guest-change-network", label: model.network ? "切换到隔离…" : "启用联网…") {
+                            model.proposeNetworkChange()
+                        }.disabled(!model.canChange)
+                    }
                 } else {
-                    Toggle("允许客机使用 NAT", isOn: $model.network)
+                    Toggle(model.network ? "NAT · 联网" : "隔离 · 无网卡", isOn: $model.network)
                         .toggleStyle(.switch).controlSize(.small)
                         .disabled(!model.canChange)
+                        .accessibilityLabel("允许客机通过 NAT 联网")
                         .accessibilityIdentifier("guest-network")
                 }
             }
             if externalInstall {
                 Text("请保持主机接通电源，等待安装完成。").foregroundStyle(.secondary).font(.callout)
+            } else if let original = model.networkConfirmation {
+                let connecting = original.mac == nil
+                Text(
+                    connecting
+                        ? "下次启动时允许客机访问外网、局域网及宿主机。请仅在可信网络使用 NAT。"
+                        : "下次启动时将不配置网卡。客机将无法访问外网、局域网或宿主机。"
+                )
+                .foregroundStyle(connecting ? Color.orange : Color.secondary).font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                HStack {
+                    Spacer()
+                    GuestButton(id: "guest-cancel-network", label: "取消") { model.cancelNetworkChange() }
+                    GuestButton(id: "guest-save-network", label: connecting ? "确认联网" : "确认隔离", primary: true)
+                    {
+                        model.confirmNetworkChange()
+                    }.disabled(!model.canChange)
+                }
             } else if model.network {
                 Text("仅在可信环境使用。NAT 允许访问外网、局域网及宿主机。")
                     .foregroundStyle(.orange).font(.callout)
             } else {
-                Text("客机保持离线。下载与安装验证可能由宿主机访问 Apple。")
+                Text(model.info.installed ? "客机保持离线，不配置网卡。" : "客机保持离线。下载与安装验证可能由宿主机访问 Apple。")
                     .foregroundStyle(.secondary).font(.callout)
             }
         }
@@ -201,8 +224,8 @@ struct GuestWindow: View {
             }
             if model.info.installed && model.phase == .idle {
                 VStack(alignment: .leading, spacing: 5) {
-                    Label("第一次启动", systemImage: "person.crop.circle").font(.headline)
-                    Text("在客机内选择语言并完成设置助理。点击桌面后可输入文字，退出前请先在客机内关机。")
+                    Label("启动与关机", systemImage: "desktopcomputer").font(.headline)
+                    Text("首次启动时请完成设置助理。点击客机桌面即可输入文字，退出前请先在客机内关机。")
                         .foregroundStyle(.secondary).font(.callout)
                 }
             }
@@ -241,7 +264,7 @@ struct GuestWindow: View {
                     Button("取消下载") { model.cancelDownload() }
                 } else if model.info.installed {
                     GuestButton(id: "guest-start", label: "启动 macOS", primary: true) { model.start() }
-                        .disabled(!model.canChange)
+                        .disabled(!model.canChange || model.networkConfirmation != nil)
                         .accessibilityIdentifier("guest-start")
                 } else if model.info.available && !operation {
                     GuestButton(

@@ -26,6 +26,7 @@ with sync_playwright() as pw:
         p.goto(url,wait_until='networkidle')
         quick=p.locator('[data-action="quick-desktop"]')
         expect(quick).to_be_enabled()
+        p.locator('#quick-network').select_option('isolated')
         assert 'token=' not in p.url
         p.screenshot(path=str(home/'welcome.png'))
         with p.expect_response(lambda r:r.url.endswith('/api/instances') and r.request.method=='POST') as r:

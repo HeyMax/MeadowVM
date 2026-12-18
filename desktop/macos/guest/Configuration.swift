@@ -8,6 +8,36 @@ extension VZMacOSRestoreImage {
     }
 }
 
+struct InstallationOptions {
+    enum Network: String { case nat, isolated }
+    let file: URL?
+    let network: Network
+
+    init?(_ arguments: [String]) {
+        var args = arguments[...]
+        switch args.popFirst() {
+        case "--install-latest": file = nil
+        case "--install-file":
+            guard let path = args.popFirst(), !path.isEmpty, !path.hasPrefix("--") else { return nil }
+            file = URL(fileURLWithPath: path)
+        default: return nil
+        }
+        var accepted = false
+        var choice: Network?
+        while let option = args.popFirst() {
+            switch option {
+            case "--accept-apple-license" where !accepted: accepted = true
+            case "--network" where choice == nil:
+                guard let value = args.popFirst(), let mode = Network(rawValue: value) else { return nil }
+                choice = mode
+            default: return nil
+            }
+        }
+        guard accepted else { return nil }
+        network = choice ?? .nat
+    }
+}
+
 struct GuestConfiguration {
     static func suggested(for image: VZMacOSRestoreImage, network: Bool) throws -> GuestRecord {
         guard image.isSupported, let req = image.mostFeaturefulSupportedConfiguration,

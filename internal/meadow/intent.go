@@ -14,15 +14,16 @@ import (
 )
 
 type Intent struct {
-	image  string
-	Action string `json:"action"`
-	System string `json:"system"`
-	Name   string `json:"name"`
-	Target string `json:"target"`
-	Label  string `json:"label"`
-	CPUs   int    `json:"cpus"`
-	Memory int    `json:"memoryMiB"`
-	Disk   int    `json:"diskGiB"`
+	image   string
+	network string
+	Action  string `json:"action"`
+	System  string `json:"system"`
+	Name    string `json:"name"`
+	Target  string `json:"target"`
+	Label   string `json:"label"`
+	CPUs    int    `json:"cpus"`
+	Memory  int    `json:"memoryMiB"`
+	Disk    int    `json:"diskGiB"`
 }
 
 const systemPrompt = `你是 MeadowVM 本机虚拟化需求解析器，只输出符合 schema 的 JSON，不回答问题，不执行任何动作。
@@ -190,6 +191,18 @@ func guardIntent(s string) string {
 func offline(text string, prev *Intent) Intent {
 	s := normalize(text)
 	i := specs(s)
+	// The network choice is derived from the user's explicit words, never
+	// inferred by the model. It survives edits to the rest of a proposal.
+	switch {
+	case has(s, "隔离", "离线", "不联网", "不要联网", "别联网", "不需要联网", "不要上网", "不上网", "禁止上网", "禁止联网", "禁用网络", "关闭网络", "断网", "仅本机", "不访问外网", "offline", "isolated", "no internet", "without internet"):
+		i.network = "isolated"
+	case has(s, "联网", "上网", "nat", "online", "internet"):
+		i.network = "nat"
+	}
+	if prev != nil && prev.Action == "create" && i.network != "" && !has(s, "创建", "新建", "启动", "重启", "删除", "执行", "关机", "取消", "为什么", "怎么", "?", "吗") {
+		i.Action = "edit"
+		return i
+	}
 	switch {
 	case guardIntent(s) != "":
 		i.Action = guardIntent(s)
@@ -245,6 +258,9 @@ func offline(text string, prev *Intent) Intent {
 	return i
 }
 func merge(base, changes Intent) Intent {
+	if changes.network != "" {
+		base.network = changes.network
+	}
 	if changes.CPUs != 0 {
 		base.CPUs = changes.CPUs
 	}

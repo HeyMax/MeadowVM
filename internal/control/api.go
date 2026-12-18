@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"meadowvm/internal/cloud"
+	"meadowvm/internal/fleet"
 	"meadowvm/internal/meadow"
 	"meadowvm/internal/vm"
 	"meadowvm/web"
@@ -20,6 +21,7 @@ import (
 )
 
 type API struct {
+	fleet             *fleet.Registry
 	batches           *batchService
 	agents            agentHub
 	mac               macGuest
@@ -120,7 +122,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p = "/index.html"
 		}
 		switch p {
-		case "/index.html", "/style.css", "/app.js", "/viewer.js", "/mark.svg", "/meadow.css", "/meadow.js", "/agents.js", "/agents.css":
+		case "/index.html", "/style.css", "/app.js", "/viewer.js", "/mark.svg", "/meadow.css", "/meadow.js", "/agents.js", "/agents.css", "/fleet.js", "/fleet.css":
 		default:
 			http.NotFound(w, r)
 			return
@@ -209,6 +211,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case p == "/api/hosts" || strings.HasPrefix(p, "/api/hosts/"):
+		a.hosts(w, r, admin)
+		return
 	case p == "/api/batches" || strings.HasPrefix(p, "/api/batches/"):
 		if admin {
 			fail(w, 403, "批量操作需要在控制台确认")
@@ -238,6 +243,9 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case p == "/api/meadow" || strings.HasPrefix(p, "/api/meadow/"):
 		a.conversation(w, r, ownerKey(bearer))
 		return
+	case r.Method == "GET" && p == "/api/macos" && r.Header.Get("X-MeadowVM-Remote") == "1":
+		send(w, 200, macState{Reason: "请在远端 Mac 本机使用原生面板。"})
+		return
 	case r.Method == "GET" && p == "/api/macos":
 		send(w, 200, a.mac.status())
 		return
@@ -262,6 +270,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == "GET" && p == "/api/state":
 		s := a.Cloud.State()
 		s.CSRF = a.csrf
+		s.Remote = r.Header.Get("X-MeadowVM-Remote") == "1"
 		send(w, 200, s)
 		return
 	case r.Method == "POST" && p == "/api/instances":
@@ -377,6 +386,15 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = a.Cloud.Snapshot(id, "restore", parts[3])
 		case len(parts) == 3 && r.Method == "POST":
 			switch parts[2] {
+			case "start-online":
+				var consent struct {
+					Confirmed string `json:"confirmInstance"`
+				}
+				if admin || body(r, &consent) != nil || consent.Confirmed != id {
+					fail(w, 403, "请在控制台确认联网启动的目标")
+					return
+				}
+				err = a.Cloud.Action(id, "start-online")
 			case "stop-setup":
 				var consent struct {
 					Confirmed string `json:"confirmInstance"`

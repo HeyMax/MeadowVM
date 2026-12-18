@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       allow_lab:
-        description: Authorize two disposable Linux guests on a fresh GitHub-hosted runner
+        description: Authorize three disposable Linux guests (two concurrent) on a fresh GitHub-hosted runner
         required: true
         type: boolean
         default: false
@@ -20,7 +20,7 @@ jobs:
   linux-lab:
     if: github.event_name == 'workflow_dispatch' && inputs.allow_lab && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
-    timeout-minutes: 38
+    timeout-minutes: 45
     steps:
       - name: Require a disposable GitHub-hosted Linux x86-64 runner
         env:
@@ -42,7 +42,7 @@ jobs:
           sudo -n apt-get update -qq
           sudo -n apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-utils seabios openssh-client python3 \
-            curl ca-certificates iproute2 util-linux
+            curl ca-certificates iproute2 util-linux libwrap0
       - name: Stage pinned inputs, then run with loopback as the only network
         shell: bash
         env:
@@ -53,6 +53,11 @@ jobs:
           work=$(mktemp -d "$RUNNER_TEMP/meadowvm-ci.XXXXXXXX")
           trap 'rm -rf -- "$work"' EXIT
           [[ "$work" != /tmp/* && "$GITHUB_WORKSPACE" != /tmp/* ]]
+          # Extract the signed Ubuntu repository package without running the
+          # maintainer scripts, generating host keys or enabling a host daemon.
+          ( cd "$work" && apt-get download openssh-server && dpkg-deb -x openssh-server_*.deb openssh )
+          sshd="$work/openssh/usr/sbin/sshd"
+          [[ -x "$sshd" ]]
           go build -mod=readonly -trimpath -o "$work/meadowvm" ./cmd/meadowvm
           go mod verify
           image="$work/alpine-3.25.1-amd64.qcow2"
@@ -76,14 +81,20 @@ jobs:
           fi
           # Only system utilities run as root. The lab is unprivileged PID 1.
           # Killing unshare, including on timeout, tears down all guest processes.
-          sudo -n timeout --kill-after=25s 24m unshare --net --mount --propagation private \
+          sudo -n timeout --kill-after=25s 31m unshare --net --mount --propagation private \
             --pid --fork --kill-child --mount-proc /bin/sh -eu -c '
               ip link set dev lo up
               # MeadowVM requires at least 2 GiB free at admission. The tmpfs
               # limit is not preallocated, and the guest disks are sparse.
               mount -t tmpfs -o nodev,nosuid,noexec,mode=1777,size=4g tmpfs /tmp
+              # Alias only the test UID inside this mount namespace. Nothing
+              # writes through to the runner password database or its HOME.
+              printf "root:x:0:0:root:/root:/bin/sh\nsshd:*:65534:65534::/nonexistent:/usr/sbin/nologin\nmvssh:x:%s:%s::/tmp/mvssh:/bin/sh\n" "$1" "$2" > /tmp/lab-passwd
+              chmod 0644 /tmp/lab-passwd
+              mount --bind /tmp/lab-passwd /etc/passwd
+              mount -o remount,bind,ro /etc/passwd
               exec setpriv --reuid="$1" --regid="$2" --groups="$3" --no-new-privs -- \
                 /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C \
                 MEADOWVM_DISPOSABLE_LINUX_LAB=yes /usr/bin/python3 -I -B "$4" \
-                --disposable --binary "$5" --image "$6"
-            ' lab "$uid" "$gid" "$groups" "$GITHUB_WORKSPACE/scripts/linux-lab.py" "$work/meadowvm" "$image"
+                --disposable --binary "$5" --image "$6" --sshd "$7"
+            ' lab "$uid" "$gid" "$groups" "$GITHUB_WORKSPACE/scripts/linux-lab.py" "$work/meadowvm" "$image" "$sshd"

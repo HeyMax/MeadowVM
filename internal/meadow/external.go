@@ -7,8 +7,9 @@ import (
 )
 
 // ExternalRequest is deliberately narrower than a prompt or a VM command.
-// It never accepts paths, networking, scripts or an approval decision.
+// It never accepts paths, port mappings, scripts or an approval decision.
 type ExternalRequest struct {
+	Network     string `json:"network,omitempty"`
 	Action      string `json:"action"`
 	InstanceID  string `json:"instanceId,omitempty"`
 	ImageID     string `json:"imageId,omitempty"`
@@ -24,7 +25,7 @@ func (a *Assistant) Propose(owner string, x ExternalRequest) (Reply, error) {
 	i := Intent{Action: x.Action, CPUs: x.CPUs, Memory: x.Memory, Disk: x.Disk, Target: x.InstanceID}
 	invalid := errors.New("请按操作类型提供准确的镜像、实例和规格参数")
 	var prior *Intent
-	if x.CPUs < 0 || x.Disk < 0 || x.Memory < 0 {
+	if (x.Action != "create" && x.Network != "") || x.CPUs < 0 || x.Disk < 0 || x.Memory < 0 {
 		return Reply{}, invalid
 	}
 	switch x.Action {
@@ -33,6 +34,7 @@ func (a *Assistant) Propose(owner string, x ExternalRequest) (Reply, error) {
 			return Reply{}, invalid
 		}
 		i.Name = x.Name
+		i.network = x.Network
 		for _, img := range s.Images {
 			if img.ID == x.ImageID && !img.Deprecated {
 				i.System = img.Family

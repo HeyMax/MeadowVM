@@ -11,7 +11,7 @@ if ./build.sh "$work/meadowvm-macos" >/dev/null 2>&1; then echo 'Unexpected over
 codesign --verify --strict "$work/meadowvm-macos"
 codesign -d --entitlements - --xml "$work/meadowvm-macos" > "$work/signed.plist"
 plutil -lint "$work/signed.plist"
-xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$work/cache" Store.swift Configuration.swift tests/StatusProbe.swift -o "$work/check"
+xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$work/cache" Store.swift Configuration.swift tests/NetworkFixture.swift tests/StatusProbe.swift -o "$work/check"
 "$work/check" "$work"
 xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$work/cache" Store.swift Configuration.swift Transfer.swift tests/TransferProbe.swift -o "$work/transfer"
 "$work/transfer" "$work"
