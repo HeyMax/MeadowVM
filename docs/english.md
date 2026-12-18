@@ -17,6 +17,8 @@ meadowvm screenshot game-lab ./frame.png
 meadowvm stop game-lab
 ```
 
+The **批量操作** button lets you select up to 32 guests, review exceptions, and start, gracefully stop or restart them. Use a loopback TCP mapping to reach a guest web service without enabling NAT. See the [batch and network guide](0.5.md).
+
 Use `meadowvm status` to check that the guest has shut down. The management server can be stopped separately with `meadowvm down`. Guests continue running when the browser or management service is closed.
 
 Use **问 Meadow** for conversational provisioning. Ask for “create Ubuntu 24.04 2 cores 4 GB RAM”, inspect the exact plan and confirm. The built-in offline parser needs no model. Optional local inference uses llama.cpp and a separately verified Qwen model. The cloud provider requires explicit configuration and consent. The [image catalog](images.md) covers seven Linux families, with per-architecture validation status. A separate native macOS guest preview is available on supported Apple Silicon Macs. macOS 26.6.2 was installed from an official restore image and booted on Apple Silicon. It runs in a separate native window.

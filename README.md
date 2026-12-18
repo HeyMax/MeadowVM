@@ -2,20 +2,20 @@
 
 **One laptop, multiple development environments.** Tell Meadow what you need, review the proposed changes, and connect to your new environment. Or use the graphical console and MCP directly. The manager runs on macOS and Linux. Windows users can try the WSL 2 launcher or connect to a Mac they are authorized to use.
 
-[Download the preview](https://github.com/HeyMax/MeadowVM/releases) · [English quick start](docs/english.md) · [安全说明](SECURITY.md) · [兼容性与测试](docs/0.4.md)
+[Download the preview](https://github.com/HeyMax/MeadowVM/releases) · [English quick start](docs/english.md) · [安全说明](SECURITY.md) · [批量操作与联网](docs/0.5.md) · [跨系统验收](docs/0.4.md)
 
 ![在 Meadow 对话里修改配置并确认创建](docs/screenshots/assistant.png)
 
 一台笔记本就能放下多套开发环境。要写代码，开一台命令行服务器。要看窗口，点「创建 Linux 桌面」。要试 Windows 版游戏，导入自己的系统安装盘，再把游戏 ZIP 挂成只读光盘。应用不会把宿主目录共享给客户机。
 
-当前为 **0.4.1 开发预览版**，面向一名可信的本机管理员。Apple Silicon 上已用微软原版 ARM64 安装盘装好 Windows 11 专业版，并验证 VirtIO 网卡、桌面登录和离线 HTML 游戏。旧机如遇安全启动报错，保留原机，在概览中使用原安装盘另建新机。[查看操作方法](docs/windows.md)。激活、3D 和游戏性能尚未验证。没有独立显卡直通，也不承诺零延迟。
+当前为 **0.5 开发预览版**，面向一名可信的本机管理员。Apple Silicon 上已用微软原版 ARM64 安装盘装好 Windows 11 专业版，并验证 VirtIO 网卡、桌面登录和离线 HTML 游戏。旧机如遇安全启动报错，保留原机，在概览中使用原安装盘另建新机。[查看操作方法](docs/windows.md)。激活、3D 和游戏性能尚未验证。没有独立显卡直通，也不承诺零延迟。
 
 ## 选你的电脑
 
 | 你想做什么 | 下载包 | 第一步 |
 | --- | --- | --- |
-| Mac 上运行多套系统 | [Mac 通用版](https://github.com/HeyMax/MeadowVM/releases/download/v0.4.1-preview/MeadowVM-mac-universal.zip) | 解压后双击 MeadowVM，首次可能需要 Homebrew 安装 QEMU 和 swtpm |
-| Linux 上管理本地虚拟机 | [x86_64](https://github.com/HeyMax/MeadowVM/releases/download/v0.4.1-preview/meadowvm-linux-amd64.tar.gz) 或 [ARM64](https://github.com/HeyMax/MeadowVM/releases/download/v0.4.1-preview/meadowvm-linux-arm64.tar.gz) | 解压后执行 `./install.sh` |
+| Mac 上运行多套系统 | [Mac 通用版](https://github.com/HeyMax/MeadowVM/releases/download/v0.5.0-preview/MeadowVM-mac-universal.zip) | 解压后双击 MeadowVM，首次可能需要 Homebrew 安装 QEMU 和 swtpm |
+| Linux 上管理本地虚拟机 | [x86_64](https://github.com/HeyMax/MeadowVM/releases/download/v0.5.0-preview/meadowvm-linux-amd64.tar.gz) 或 [ARM64](https://github.com/HeyMax/MeadowVM/releases/download/v0.5.0-preview/meadowvm-linux-arm64.tar.gz) | 解压后执行 `./install.sh` |
 | Windows 上使用 Linux | [WSL 2 说明](desktop/windows/README.md) | 预先初始化 Ubuntu 或 Debian WSL 2，解压对应架构 ZIP 并双击 Start-MeadowVM.cmd |
 | Windows 上使用一台自己的 Mac | [MeadowVM Connect](docs/connect.md) | 双击伴侣程序，连接获授权 Mac 的当前屏幕。仍然需要真实的 Mac |
 
@@ -33,6 +33,10 @@ Windows 两条路径提供预览包并做了分项测试，尚未在真实 Windo
 - **macOS 实验环境**。在受支持的 Apple 芯片 Mac 上打开原生窗口，选择 Apple 恢复映像并确认许可。已在 Apple Silicon 上用官方 IPSW 安装 macOS 26.6.2，验证访达桌面、键鼠和冷启动后登录。[使用边界](desktop/macos/guest/README.md)
 - **Agent 接入**。在侧栏连接 GPT（Codex）、DeepSeek Harness、Antigravity 和 Claude Code。前三个已经用真实客户端提交方案并点确认创建 Linux 测试机。Claude 只提供配置。[接入说明](docs/agents.md)
 - **外部 AI 管理**。CLI 支持启停、截图、输入和只读 ZIP 传包。运行 `meadowvm mcp` 提供默认只读的工具接口，按需单独授予管理权限和指定桌面的访问权。[AI 与游戏测试](docs/ai.md)
+
+## 管理多个环境
+
+在云主机列表选择「批量操作」，可以一次预览并启动、正常关闭或重启多台机器。只想打开虚拟机中的开发网页时，保持隔离并添加端口映射即可。需要下载依赖时才选择 NAT。[操作示例和实测结果](docs/0.5.md)
 
 ## 命令行安装
 

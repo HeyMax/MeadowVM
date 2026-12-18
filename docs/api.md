@@ -13,6 +13,9 @@
 | --- | --- |
 | GET /api/state | host、images、instances、volumes、backups 和 csrf |
 | GET /api/events | 最近 200 条本地事件，新到旧 |
+| POST /api/batches/preview | 仅控制台会话。action 选 start、stop、restart，ids 为 1–32 个不同 ID。回读 id、expiresAt 和逐台 items |
+| POST /api/batches/confirm | 只提交预览 id，限原会话三分钟内一次，202 后需回读结果 |
+| GET /api/batches 与 /api/batches/{id} | 查询本会话已提交的批次。done 为 true 时按每台的 status 和 message 核对成功、失败和跳过 |
 | GET /api/agents | 返回客户端配置、近期握手和工具调用、待审核方案，不作为强身份凭据 |
 | POST /api/agents/confirm 和 /api/agents/cancel | 浏览器管理员仅提交方案 id，不能在此请求中更改配置或目标 |
 | GET /api/agents/jobs/{id} | 执行状态和下一步入口。Agent 进程无权通过此接口批准操作 |
