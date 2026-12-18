@@ -180,6 +180,9 @@ func (m *Manager) DeleteMedia(id string) error {
 		return ErrMissing
 	}
 	for _, v := range m.items {
+		if v.DriverImageID == id {
+			return errors.New("此驱动盘仍有实例使用，请先卸载驱动盘")
+		}
 		if v.ImageID == id && v.MediaAttached {
 			return errors.New("安装盘仍挂载在实例中")
 		}
@@ -229,27 +232,38 @@ func (m *Manager) Console(id string) (string, error) {
 	}
 	return vm.DisplaySocket(m.spec(*v))
 }
+func (m *Manager) verifyMedia(id, path string) error {
+	m.mu.Lock()
+	item, ok := m.media[id]
+	m.mu.Unlock()
+	if !ok {
+		return ErrMissing
+	}
+	st, e := os.Lstat(path)
+	if e != nil || !st.Mode().IsRegular() || st.Size() != item.Size {
+		return errors.New("安装介质已改变")
+	}
+	f, e := os.Open(path)
+	if e != nil {
+		return e
+	}
+	h := sha256.New()
+	_, e = io.Copy(h, f)
+	f.Close()
+	if e != nil || hex.EncodeToString(h.Sum(nil)) != item.SHA256 {
+		return errors.New("安装介质校验未通过")
+	}
+	return nil
+}
 func (m *Manager) bootISO(ctx context.Context, v Instance, s vm.Spec) error {
 	if s.ISO != "" {
-		m.mu.Lock()
-		item, ok := m.media[v.ImageID]
-		m.mu.Unlock()
-		if !ok {
-			return ErrMissing
+		if err := m.verifyMedia(v.ImageID, s.ISO); err != nil {
+			return err
 		}
-		st, e := os.Lstat(s.ISO)
-		if e != nil || !st.Mode().IsRegular() || st.Size() != item.Size {
-			return errors.New("安装介质已改变")
-		}
-		f, e := os.Open(s.ISO)
-		if e != nil {
-			return e
-		}
-		h := sha256.New()
-		_, e = io.Copy(h, f)
-		f.Close()
-		if e != nil || hex.EncodeToString(h.Sum(nil)) != item.SHA256 {
-			return errors.New("安装介质校验未通过")
+	}
+	if s.DriverISO != "" {
+		if err := m.verifyMedia(v.DriverImageID, s.DriverISO); err != nil {
+			return fmt.Errorf("驱动光盘不可用，请在关机后重新选择或卸载: %w", err)
 		}
 	}
 	if _, err := os.Lstat(vm.DiskPath(s)); os.IsNotExist(err) {

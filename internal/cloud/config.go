@@ -9,10 +9,12 @@ import (
 )
 
 type Config struct {
-	CPUs      int       `json:"cpus"`
-	MemoryMiB int       `json:"memoryMiB"`
-	Network   string    `json:"network"`
-	Ports     []vm.Port `json:"ports"`
+	WindowsNIC    *string   `json:"windowsNIC,omitempty"`
+	DriverImageID *string   `json:"driverImageId,omitempty"`
+	CPUs          int       `json:"cpus"`
+	MemoryMiB     int       `json:"memoryMiB"`
+	Network       string    `json:"network"`
+	Ports         []vm.Port `json:"ports"`
 }
 
 func (m *Manager) inUse(port int, except string) bool {
@@ -48,6 +50,15 @@ func (m *Manager) Configure(id string, c Config) error {
 		return errors.New("请先关机再调整配置")
 	}
 	next := *v
+	if c.WindowsNIC != nil {
+		next.WindowsNIC = *c.WindowsNIC
+	}
+	if c.DriverImageID != nil {
+		next.DriverImageID = *c.DriverImageID
+	}
+	if err := m.validateDevices(next); err != nil {
+		return err
+	}
 	next.CPUs = c.CPUs
 	next.MemoryMiB = c.MemoryMiB
 	if v.Windows && (c.MemoryMiB < 4096 || c.CPUs < 2) {
@@ -85,5 +96,33 @@ func (m *Manager) Configure(id string, c Config) error {
 	}
 	*v = next
 	m.audit("configure-"+v.Network, id, "ok")
+	return nil
+}
+
+// Caller holds the manager lock or is loading the private state before serving.
+func validateDeviceIDs(v Instance) error {
+	if !v.Windows && (v.WindowsNIC != "" || v.DriverImageID != "") {
+		return errors.New("仅 Windows 安装盘实例支持此设备设置")
+	}
+	if v.WindowsNIC != "" && v.WindowsNIC != "e1000e" && v.WindowsNIC != "virtio" {
+		return errors.New("不支持该网卡型号")
+	}
+	if v.DriverImageID != "" {
+		if !v.ISO || !mediaID.MatchString(v.DriverImageID) || v.DriverImageID == v.ImageID {
+			return errors.New("请在镜像库中选择已导入的独立驱动 ISO")
+		}
+	}
+	return nil
+}
+
+func (m *Manager) validateDevices(v Instance) error {
+	if e := validateDeviceIDs(v); e != nil {
+		return e
+	}
+	if v.DriverImageID != "" {
+		if im, ok := m.media[v.DriverImageID]; !ok || im.Windows {
+			return errors.New("请选择已导入、未标记为 Windows 系统的驱动 ISO")
+		}
+	}
 	return nil
 }

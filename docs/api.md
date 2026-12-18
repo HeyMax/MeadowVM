@@ -13,6 +13,10 @@
 | --- | --- |
 | GET /api/state | host、images、instances、volumes、backups 和 csrf |
 | GET /api/events | 最近 200 条本地事件，新到旧 |
+| GET /api/agents | 返回客户端配置、近期握手和工具调用、待审核方案，不作为强身份凭据 |
+| POST /api/agents/confirm 和 /api/agents/cancel | 浏览器管理员仅提交方案 id，不能在此请求中更改配置或目标 |
+| GET /api/agents/jobs/{id} | 执行状态和下一步入口。Agent 进程无权通过此接口批准操作 |
+| POST /api/windows-driver | ARM64 专用。获取固定的 NetKVM 文件、校验并导入只读驱动盘，已存在时重新校验 |
 | GET /api/meadow | 返回可选解析器和默认选项 |
 | POST /api/meadow/chat | text，另可带 conversation、instanceId、provider。detached 为 true 时清除上一台机器的关联，不可同时指定 instanceId。远程请求需 remoteConsent 为 true |
 | POST /api/meadow/confirm 或 /cancel | 两条路径均以 /api/meadow 开头。提交 conversation 和 planId，限原会话一次，三分钟失效 |
@@ -30,7 +34,7 @@
 | POST /api/instances/{id}/stop | 请求正常关机，超时不自动断电 |
 | POST /api/instances/{id}/force-stop | 强制断电，可能损坏客机数据 |
 | POST /api/instances/{id}/restart | 关机成功后重新启动 |
-| PATCH /api/instances/{id} | 关机编辑 cpus、memoryMiB、network、ports，四项一起提供 |
+| PATCH /api/instances/{id} | 关机编辑 cpus、memoryMiB、network、ports，四项一起提供。Windows 可额外指定 windowsNIC 为 e1000e 或 virtio，driverImageId 为额外只读盘 ID，空字符串卸载，省略保留 |
 | DELETE /api/instances/{id} | 需先关机且卸载全部云盘，连同系统盘、快照、密钥一起删除 |
 | POST /api/instances/{id}/snapshots | name，创建冷快照 |
 | POST /api/instances/{id}/snapshots/{sid}/restore | 回滚系统盘 |
@@ -58,7 +62,7 @@
 | --- | --- |
 | POST /api/media?name=installer.iso&windows=true | 原始文件流，Content-Type 为 application/octet-stream，必须有 Content-Length，上限 12 GiB |
 | DELETE /api/media/{id} | 仅删除没有挂载的本地介质 |
-| POST /api/instances | 可选 desktop 为 true 启用图形，imageId 也可为导入成功的 ISO ID。workstation 为 true 时创建 Alpine 轻桌面 |
+| POST /api/instances | 可选 desktop 为 true 启用图形，imageId 也可为导入成功的 ISO ID。workstation 为 true 时创建 Alpine 轻桌面。Windows ARM64 可用 useNetKVM=true 请求已准备的 VirtIO 网卡与驱动盘 |
 | POST /api/instances/{id}/desktop | 返回一次性 20 秒票据，使用同源 WebSocket /api/desktop/{ticket} 连接，不要记录地址 |
 | POST /api/instances/{id}/screenshot | 返回该虚拟机的 PNG 画面 |
 | POST /api/instances/{id}/payload | 原始 ZIP 文件流，最多 2 GiB。只能挂到已关机的图形虚拟机 |

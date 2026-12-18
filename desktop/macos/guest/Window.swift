@@ -2,19 +2,58 @@ import AppKit
 import SwiftUI
 import Virtualization
 
+// Keep critical controls as real AppKit buttons with stable accessibility IDs.
+struct GuestButton: NSViewRepresentable {
+    let id: String
+    let label: String
+    var icon: String? = nil
+    var primary = false
+    let action: () -> Void
+    final class Target: NSObject {
+        var action: (() -> Void)?
+        @objc func activate() { action?() }
+    }
+    func makeCoordinator() -> Target { Target() }
+    func makeNSView(context: Context) -> NSButton {
+        let b = NSButton(title: label, target: context.coordinator, action: #selector(Target.activate))
+        b.identifier = NSUserInterfaceItemIdentifier(id)
+        b.setAccessibilityIdentifier(id)
+        b.bezelStyle = .rounded
+        b.setContentHuggingPriority(.required, for: .horizontal)
+        b.setContentCompressionResistancePriority(.required, for: .horizontal)
+        return b
+    }
+    func updateNSView(_ b: NSButton, context: Context) {
+        context.coordinator.action = action
+        b.title = label
+        b.isEnabled = context.environment.isEnabled
+        b.controlSize = context.environment.controlSize == .large ? .large : .regular
+        b.image = icon.flatMap { NSImage(systemSymbolName: $0, accessibilityDescription: nil) }
+        b.imagePosition = b.image == nil ? .noImage : .imageLeading
+        b.bezelColor = primary && b.isEnabled ? NSColor.systemGreen : nil
+    }
+}
+
 struct GuestScreen: NSViewRepresentable {
     let machine: VZVirtualMachine
+    let captureKeys: Bool
     func makeNSView(context: Context) -> VZVirtualMachineView {
         let view = VZVirtualMachineView()
-        view.capturesSystemKeys = false
+        view.capturesSystemKeys = captureKeys
         view.automaticallyReconfiguresDisplay = true
         view.virtualMachine = machine
+        DispatchQueue.main.async { [weak view] in
+            guard let view, let window = view.window, window.isKeyWindow else { return }
+            window.makeFirstResponder(view)
+        }
         return view
     }
     func updateNSView(_ view: VZVirtualMachineView, context: Context) {
         if view.virtualMachine !== machine { view.virtualMachine = machine }
+        view.capturesSystemKeys = captureKeys
     }
     static func dismantleNSView(_ view: VZVirtualMachineView, coordinator: ()) {
+        view.capturesSystemKeys = false
         view.virtualMachine = nil
     }
 }
@@ -23,7 +62,8 @@ struct GuestWindow: View {
     @ObservedObject var model: GuestController
     private let accent = Color(red: 0.09, green: 0.46, blue: 0.34)
     private var hasRoot: Bool { FileManager.default.fileExists(atPath: model.store.root.path) }
-    private var operation: Bool { model.phase == .download || model.phase == .install }
+    private var externalInstall: Bool { model.heldElsewhere && model.info.installing }
+    private var operation: Bool { model.phase == .download || model.phase == .install || externalInstall }
     private var selectedRemote: Bool { model.selected?.url.isFileURL == false }
     @ViewBuilder var description: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -42,25 +82,30 @@ struct GuestWindow: View {
             HStack {
                 Text("虚拟机").foregroundStyle(.secondary)
                 Spacer()
-                Text(model.guestSummary).multilineTextAlignment(.trailing)
+                Text(externalInstall ? "安装时确定" : model.guestSummary).multilineTextAlignment(.trailing)
             }
             Divider()
             HStack {
                 Text("网络").foregroundStyle(.secondary)
                 Spacer()
-                if model.info.installed {
+                if externalInstall {
+                    Text("沿用已确认的配置")
+                } else if model.info.installed {
                     Text(model.network ? "NAT · 允许出站" : "隔离 · 无网卡")
                 } else {
                     Toggle("允许客机使用 NAT", isOn: $model.network)
                         .toggleStyle(.switch).controlSize(.small)
                         .disabled(!model.canChange)
+                        .accessibilityIdentifier("guest-network")
                 }
             }
-            if model.network {
+            if externalInstall {
+                Text("请保持主机接通电源，等待安装完成。").foregroundStyle(.secondary).font(.callout)
+            } else if model.network {
                 Text("仅在可信环境使用。NAT 允许访问外网、局域网及宿主机。")
                     .foregroundStyle(.orange).font(.callout)
             } else {
-                Text("默认隔离客机。下载与安装验证可能由宿主机访问 Apple。")
+                Text("客机保持离线。下载与安装验证可能由宿主机访问 Apple。")
                     .foregroundStyle(.secondary).font(.callout)
             }
         }
@@ -81,19 +126,43 @@ struct GuestWindow: View {
                 }
                 Spacer()
                 if hasRoot { Button("查看文件") { model.reveal() }.buttonStyle(.link) }
+                GuestButton(id: "guest-refresh", label: "刷新", icon: "arrow.clockwise") { model.reload() }
+                    .disabled(model.phase != .idle)
+                    .help("重新检查环境、已下载的映像和可用空间")
+                    .accessibilityLabel("重新检查")
+                    .accessibilityIdentifier("guest-refresh")
             }
             description
             if !model.info.installed && !operation && model.info.available {
+                if model.hasFragments && model.selected == nil {
+                    Label("有未完成的下载。重新查询并确认同一版本后，将校验并续传可用片段。", systemImage: "arrow.down.circle")
+                        .foregroundStyle(.secondary).font(.callout).fixedSize(
+                            horizontal: false, vertical: true)
+                }
+                if !model.cached.isEmpty && model.selected == nil {
+                    VStack(alignment: .leading, spacing: 9) {
+                        Label("发现之前下载的 IPSW", systemImage: "arrow.counterclockwise.circle").font(.headline)
+                        Text("重新检查后可用于全新安装。上次的安装文件会保留。")
+                            .font(.callout).foregroundStyle(.secondary)
+                        ForEach(model.cached.prefix(3)) { file in
+                            HStack {
+                                Text(file.timestamp + " · " + file.size).monospacedDigit().help(file.id)
+                                Spacer()
+                                GuestButton(id: "guest-recover", label: "检查并使用") { model.useCached(file) }
+                                    .disabled(!model.canChange)
+                                    .accessibilityIdentifier("guest-recover")
+                            }
+                        }
+                    }.padding(14).background(accent.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+                }
                 HStack(spacing: 12) {
                     Button {
                         model.pick()
                     } label: {
                         Label("选择本机 IPSW", systemImage: "folder")
-                    }
-                    Button {
+                    }.accessibilityIdentifier("guest-select")
+                    GuestButton(id: "guest-query", label: "查询 Apple 最新兼容版本", icon: "magnifyingglass") {
                         model.check()
-                    } label: {
-                        Label("查询 Apple 最新兼容版本", systemImage: "magnifyingglass")
                     }
                     if model.phase == .looking { ProgressView().controlSize(.small) }
                 }
@@ -102,29 +171,56 @@ struct GuestWindow: View {
             if let image = model.selected, !model.info.installed {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(image.descriptionForUser).bold()
-                    Text(selectedRemote ? "来源 · \(image.url.host ?? "Apple")" : image.url.lastPathComponent)
-                        .lineLimit(2).textSelection(.enabled).foregroundStyle(.secondary)
+                    Text(
+                        selectedRemote
+                            ? "Apple 官方 · \(image.url.host ?? "Apple")"
+                            : "本机 IPSW · \(model.selection?.size ?? "")"
+                    )
+                    .foregroundStyle(.secondary)
+                    if let file = model.selection {
+                        Text(file.url.path).lineLimit(2).truncationMode(.middle)
+                            .font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
                 }
             }
             if !model.info.installed && !operation && model.info.available {
-                Text("系统盘上限 64 GiB，按实际写入占用空间。使用本机映像建议预留 64 GiB；另需下载时建议预留 90 GiB。")
-                    .font(.callout).foregroundStyle(.secondary)
+                if model.selected != nil {
+                    Text(model.space.advice).font(.callout).foregroundStyle(
+                        model.space.low ? Color.orange : Color.secondary)
+                } else {
+                    Text("本机 IPSW 建议预留 64 GiB，从 Apple 下载并安装建议预留 90 GiB。")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
                 HStack {
                     Toggle("我已阅读并接受适用的 Apple 软件许可，且有权在此安装。", isOn: $model.license)
                         .disabled(!model.canChange || model.selected == nil)
+                        .accessibilityIdentifier("guest-license")
                     Spacer()
                     Button("查看许可") { model.licensePage() }.buttonStyle(.link)
                 }
             }
+            if model.info.installed && model.phase == .idle {
+                VStack(alignment: .leading, spacing: 5) {
+                    Label("第一次启动", systemImage: "person.crop.circle").font(.headline)
+                    Text("在客机内选择语言并完成设置助理。点击桌面后可输入文字，退出前请先在客机内关机。")
+                        .foregroundStyle(.secondary).font(.callout)
+                }
+            }
             if operation {
-                let label = model.phase == .download ? "下载恢复映像" : "安装系统"
+                let downloading =
+                    model.phase == .download || (externalInstall && model.info.phase == "download")
+                let label = downloading ? "下载恢复映像" : "安装系统"
+                let progress = externalInstall ? model.info.progress : model.fraction
+                if externalInstall {
+                    Text(model.info.version + " · 已在本机开始，此窗口仅显示进度。").foregroundStyle(.secondary)
+                }
                 HStack {
                     Text(label).bold()
                     Spacer()
-                    if model.fraction > 0 { Text("\(Int(model.fraction*100))%").monospacedDigit() }
+                    if progress > 0 { Text("\(Int(progress*100))%").monospacedDigit() }
                 }
-                if model.fraction > 0 {
-                    ProgressView(value: model.fraction)
+                if progress > 0 {
+                    ProgressView(value: progress)
                 } else {
                     ProgressView().progressViewStyle(.linear)
                 }
@@ -144,10 +240,15 @@ struct GuestWindow: View {
                 if model.phase == .download {
                     Button("取消下载") { model.cancelDownload() }
                 } else if model.info.installed {
-                    Button("启动 macOS") { model.start() }.disabled(!model.canChange)
+                    GuestButton(id: "guest-start", label: "启动 macOS", primary: true) { model.start() }
+                        .disabled(!model.canChange)
+                        .accessibilityIdentifier("guest-start")
                 } else if model.info.available && !operation {
-                    Button(selectedRemote ? "下载并安装…" : "开始安装…") { model.confirmInstall() }
-                        .disabled(!model.canChange || !model.license || model.selected == nil)
+                    GuestButton(
+                        id: "guest-install", label: selectedRemote ? "下载并安装…" : "开始安装…", primary: true
+                    ) { model.confirmInstall() }
+                    .disabled(!model.canInstall)
+                    .accessibilityIdentifier("guest-install")
                 }
             }
             .controlSize(.large).buttonStyle(.borderedProminent).tint(accent)
@@ -167,16 +268,34 @@ struct GuestWindow: View {
                         )
                         .foregroundStyle(.secondary).lineLimit(2)
                         Spacer()
+                        Toggle("捕获系统快捷键", isOn: $model.captureKeys).toggleStyle(.switch).controlSize(.small)
+                            .help("打开后将系统快捷键发送给客机。关闭可恢复主机快捷键。")
+                        Button {
+                            NSApp.keyWindow?.toggleFullScreen(nil)
+                        } label: {
+                            Image(systemName: "arrow.up.left.and.arrow.down.right")
+                        }
+                        .help("切换全屏").accessibilityLabel("切换全屏")
                         Button("请求关机") { model.requestStop() }.disabled(model.phase != .running)
                     }.padding(13)
                     Divider()
-                    GuestScreen(machine: vm).frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .background(.black)
+                    GuestScreen(machine: vm, captureKeys: model.captureKeys).frame(
+                        maxWidth: .infinity, maxHeight: .infinity
+                    )
+                    .background(.black)
                 }
             } else {
-                ScrollView { preparation.frame(maxWidth: .infinity) }
+                GeometryReader { area in
+                    ScrollView { preparation.frame(maxWidth: .infinity, minHeight: area.size.height) }
+                }
             }
         }.frame(minWidth: 655, minHeight: 510)
+            .task(id: model.heldElsewhere) {
+                while model.heldElsewhere && !Task.isCancelled {
+                    do { try await Task.sleep(nanoseconds: 3_000_000_000) } catch { return }
+                    model.reload()
+                }
+            }
     }
 }
 
@@ -192,7 +311,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             withTitle: "退出 macOS 实验环境", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appMenu.addItem(item)
         NSApp.mainMenu = appMenu
-        let rect = NSRect(x: 0, y: 0, width: 730, height: 655)
+        let visibleHeight = NSScreen.main?.visibleFrame.height ?? 820
+        let rect = NSRect(x: 0, y: 0, width: 760, height: min(690, max(510, visibleHeight - 75)))
         window = NSWindow(
             contentRect: rect, styleMask: [.titled, .closable, .resizable, .miniaturizable],
             backing: .buffered, defer: false)

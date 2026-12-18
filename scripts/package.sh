@@ -13,7 +13,7 @@ for pair in darwin-arm64 darwin-amd64 linux-arm64 linux-amd64; do
   cp install.sh README.md LICENSE SECURITY.md "$out/"
   cp scripts/setup-local-ai.sh "$out/"
   mkdir -p "$out/scripts" "$out/internal/images"
-  cp scripts/check-catalog.py "$out/scripts/"
+  cp scripts/check-catalog.py scripts/windows-netkvm.py scripts/windows-game-fixture.py scripts/agent-roundtrip.py "$out/scripts/"
   cp internal/images/catalog.json "$out/internal/images/"
   mkdir -p "$out/docs/screenshots" "$out/desktop/windows"
   cp docs/*.md "$out/docs/"

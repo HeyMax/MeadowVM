@@ -20,6 +20,7 @@ import (
 )
 
 type API struct {
+	agents            agentHub
 	mac               macGuest
 	assistant         *meadow.Assistant
 	desktops          map[string]desktopGrant
@@ -118,7 +119,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			p = "/index.html"
 		}
 		switch p {
-		case "/index.html", "/style.css", "/app.js", "/viewer.js", "/mark.svg", "/meadow.css", "/meadow.js":
+		case "/index.html", "/style.css", "/app.js", "/viewer.js", "/mark.svg", "/meadow.css", "/meadow.js", "/agents.js", "/agents.css":
 		default:
 			http.NotFound(w, r)
 			return
@@ -207,6 +208,18 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case p == "/api/agents" || strings.HasPrefix(p, "/api/agents/"):
+		a.agentRoutes(w, r, admin)
+		return
+	case p == "/api/windows-driver" && r.Method == "POST":
+		_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(80 * time.Second))
+		disc, e := a.Cloud.PrepareNetKVM(r.Context())
+		if e != nil {
+			fail(w, 409, e.Error())
+			return
+		}
+		send(w, 200, disc)
+		return
 	case p == "/api/secure-boot" && r.Method == "POST":
 		if e := a.Cloud.PrepareSecureBoot(); e != nil {
 			fail(w, 409, e.Error())

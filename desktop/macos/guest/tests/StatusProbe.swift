@@ -41,11 +41,13 @@ enum StatusProbe {
         try store.publish(Activity(phase: "download", version: "fixture", progress: 0.25, error: ""))
         let during = try status(store.home)
         if first.available {
-            precondition(during.installing && during.version == "fixture" && during.progress == 0.25)
+            precondition(
+                during.installing && during.phase == "download" && during.version == "fixture"
+                    && during.progress == 0.25)
         }
         try handle.close()
         let after = try status(store.home)
-        precondition(!after.installing && !after.running)
+        precondition(after.phase == "idle" && !after.installing && !after.running)
         if first.available { precondition(!after.error.isEmpty) }
         let original = Data("fixture".utf8)
         try original.write(to: store.manifest)

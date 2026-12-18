@@ -36,7 +36,7 @@ async function test(browser) {
       if (!name.startsWith('/api/')) {
         if (name === '/viewer.js') return r.fulfill({ path: path.join(__dirname, 'fake-desktop.js') });
         const file = name === '/' ? 'index.html' : name.slice(1);
-        assert.ok(['index.html', 'style.css', 'app.js', 'meadow.js', 'meadow.css', 'mark.svg'].includes(file));
+        assert.ok(['index.html', 'style.css', 'app.js', 'meadow.js', 'meadow.css', 'agents.js', 'agents.css', 'mark.svg'].includes(file));
         return r.fulfill({
           path: path.resolve(__dirname, '..', file),
           headers: {
@@ -50,6 +50,7 @@ async function test(browser) {
       assert.equal(req.headers().authorization, 'Bearer sample');
       if (req.method() !== 'GET') assert.equal(req.headers()['x-meadowvm-csrf'], 'sample');
       if (name === '/api/state') return r.fulfill({ json: state });
+      if (name === '/api/agents') return r.fulfill({ json: { clients: [], proposals: [] } });
       if (name === '/api/macos') {
         return r.fulfill({ json: { available: false, reason: '仅支持配有原生组件的 Apple 芯片 Mac。' } });
       }

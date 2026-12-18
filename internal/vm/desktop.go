@@ -72,6 +72,23 @@ func removeStaleSocket(path string) error {
 	return os.Remove(path)
 }
 
+func checkWindowsDevices(s Spec) error {
+	if !s.Windows && (s.WindowsNIC != "" || s.DriverISO != "") {
+		return errors.New("网卡选择和驱动盘仅适用于 Windows")
+	}
+	if s.WindowsNIC != "" && s.WindowsNIC != "e1000e" && s.WindowsNIC != "virtio" {
+		return errors.New("Windows 网卡类型无效")
+	}
+	if s.DriverISO != "" {
+		if !filepath.IsAbs(s.DriverISO) || filepath.Clean(s.DriverISO) != s.DriverISO || s.DriverISO == s.ISO || s.DriverISO == s.Payload || s.DriverISO == s.Base || s.DriverISO == s.Seed || s.DriverISO == DiskPath(s) {
+			return errors.New("驱动盘需要独立绝对路径")
+		}
+		if err := regular(s.DriverISO); err != nil {
+			return fmt.Errorf("无法读取 Windows 驱动盘: %w", err)
+		}
+	}
+	return nil
+}
 func checkWindows(s Spec) error {
 	if s.Windows && (s.CPUs < 2 || s.MemoryMiB < 4096 || s.DiskGiB < 64) {
 		return errors.New("Windows 11 至少需要 2 核、4096 MiB 内存和 64 GiB 系统盘")
@@ -284,10 +301,14 @@ func (h host) displayArgs(s Spec) []string {
 			gpu = "ramfb"
 		}
 	}
+	controller := "qemu-xhci,id=xhci"
+	if s.DriverISO != "" {
+		controller += ",p2=8,p3=8"
+	}
 	args := []string{
 		"-vnc", "unix:" + escape(h.display),
 		"-device", gpu,
-		"-device", "qemu-xhci,id=xhci",
+		"-device", controller,
 		"-device", "usb-kbd,bus=xhci.0",
 		"-device", "usb-tablet,bus=xhci.0",
 	}
@@ -297,6 +318,9 @@ func (h host) displayArgs(s Spec) []string {
 	}
 	if s.Payload != "" {
 		args = append(args, "-drive", "if=none,id=payload,format=raw,media=cdrom,readonly=on,file="+escape(s.Payload), "-device", "usb-storage,bus=xhci.0,drive=payload")
+	}
+	if s.DriverISO != "" {
+		args = append(args, "-drive", "if=none,id=drivers,format=raw,media=cdrom,readonly=on,file="+escape(s.DriverISO), "-device", "usb-storage,bus=xhci.0,drive=drivers")
 	}
 	if s.Windows {
 		tpm := "tpm-crb"

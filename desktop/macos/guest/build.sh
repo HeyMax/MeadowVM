@@ -11,7 +11,7 @@ work=$(mktemp -d "$parent/.meadowvm-vz.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 trap 'exit 1' INT TERM
 xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 -Osize -module-cache-path "$work/modules" \
-  "$base/Store.swift" "$base/Configuration.swift" "$base/Guest.swift" \
+  "$base/Store.swift" "$base/Configuration.swift" "$base/Transfer.swift" "$base/Guest.swift" \
   "$base/Window.swift" "$base/Main.swift" -o "$work/meadowvm-macos"
 chmod 755 "$work/meadowvm-macos"
 codesign --force --sign - --timestamp=none --identifier org.meadowvm.macos-guest \

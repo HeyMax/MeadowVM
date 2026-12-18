@@ -1,17 +1,41 @@
 # Windows 11 图形安装与验证范围
 
-MeadowVM 的 Windows 模式为实验性功能。请使用与宿主机架构一致的正版安装介质，并自行确认授权和硬件兼容性。MeadowVM 不附带微软镜像、产品密钥或第三方驱动，不代用户接受许可、激活系统或绕过安装检查。
+MeadowVM 的 Windows 模式为实验性功能。Windows 11 ARM64 专业版已实测通过硬件检查，安装到 NVMe 系统盘并从该盘进入桌面。请使用与宿主机架构一致的正版安装介质，并自行确认授权和硬件兼容性。MeadowVM 不附带微软镜像、产品密钥或第三方驱动，不代用户接受许可、激活系统或绕过安装检查。
 
 **如果旧实例提示“这台电脑必须支持安全启动”**，先保留原机，在镜像库点击「准备安全启动」。看到「安全启动固件已就绪」后，从同一张 Windows ISO **新建**实例。更新软件、准备固件和重启旧实例都不会改写旧实例的 UEFI 变量、TPM 或磁盘。不要删除、改名或互换这些文件。若旧实例已有数据，请先独立备份。
 
 ## 使用自己的安装介质
 
 1. 在 Apple Silicon 或 ARM64 Linux 宿主上下载 [微软官方 Windows 11 Arm64 ISO](https://www.microsoft.com/zh-cn/software-download/windows11arm64)。在 x86_64 Linux 宿主上选择 [微软官方 x64 ISO](https://www.microsoft.com/zh-cn/software-download/windows11)。请使用官方页面的版本和语言选项，短期下载链接到期后需从官网重新获取。
-2. 在 macOS 上运行 `shasum -a 256 /path/to/Windows11.iso`，在 Linux 上运行 `sha256sum /path/to/Windows11.iso`，与下载页「验证你的下载」中同版本、同语言、同架构的散列值逐字核对。安装镜像最大为 12 GiB，导入会保存一份本地副本。
-3. 确认 `meadowvm doctor` 的 `problem` 和 `windowsProblem` 为空。需要本机架构的 QEMU、`qemu-img`、`swtpm` 和匹配的 EDK2 固件对。Debian/Ubuntu 的 ARM64 宿主通常使用 `qemu-system-arm qemu-utils qemu-efi-aarch64 swtpm`，x86_64 使用 `qemu-system-x86 qemu-utils ovmf swtpm`。Mac 可通过 Homebrew 安装 `qemu swtpm`。安全固件准备还需要 macOS 自带的 `/usr/bin/tar` 或 Linux 的 `tar`、`xz-utils`。Apple Silicon 建议用当前 QEMU，硬件加速的安全启动机型要求支持 `virt-9.2`。
-4. 运行 `meadowvm up`。在「镜像与 ISO 安装」选择「准备安全启动」，等待 `secureBootProblem` 及 `secureBootError` 为空。拖入镜像文件，勾选「这是 Windows 安装盘」，也可以执行 `meadowvm import /path/to/Windows11.iso --windows`。从该介质创建云主机，至少分配 2 核、4 GiB 内存和 64 GiB 系统盘。保证实际物理存储有充足余量。
+2. 在 macOS 上运行 `shasum -a 256 Windows11.iso`，在 Linux 上运行 `sha256sum Windows11.iso`，与下载页「验证你的下载」中同版本、同语言、同架构的散列值逐字核对。安装镜像最大为 12 GiB，导入会保存一份本地副本。
+3. 确认 `meadowvm doctor` 的 `problem` 和 `windowsProblem` 为空。需要本机架构的 QEMU、`qemu-img`、`swtpm` 和匹配的 EDK2 固件对。Debian/Ubuntu 的 ARM64 宿主通常使用 `qemu-system-arm qemu-utils qemu-efi-aarch64 swtpm`，x86_64 使用 `qemu-system-x86 qemu-utils ovmf swtpm`。Mac 可通过 Homebrew 安装 `qemu swtpm`。安全固件准备还需要 macOS 自带的 `tar` 或 Linux 的 `tar`、`xz-utils`。Apple Silicon 建议用当前 QEMU，硬件加速的安全启动机型要求支持 `virt-9.2`。
+4. 运行 `meadowvm up`。在「镜像与 ISO 安装」选择「准备安全启动」，等待 `secureBootProblem` 及 `secureBootError` 为空。拖入镜像文件，勾选「这是 Windows 安装盘」，也可以执行 `meadowvm import Windows11.iso --windows`。从该介质创建云主机，至少分配 2 核、4 GiB 内存和 64 GiB 系统盘。保证实际物理存储有充足余量。
 5. 创建后立即进入「桌面」。在黑屏上出现 `Press any key to boot from CD or DVD` 时按一次普通字母键，固件徽标阶段按键可能过早。如果错过提示进入 UEFI Shell，请重启这台安装机，在提示出现后按键。安装程序需要用户自行确认版本、许可和分区。确认 Windows 已完成安装后，正常关机并在概览中「卸载安装盘」，再次开机从系统盘引导。卸载后不会再自动挂载原安装盘。
-6. 默认隔离网络禁止出站。部分 Windows 版本的首次设置要求联网或微软帐户。仅在有明确需求且了解影响时启用 NAT。网络模式无法补齐来宾缺失的网卡驱动。
+6. 默认隔离网络禁止出站。部分 Windows 版本的首次设置要求联网或微软帐户。如果出现缺少网络驱动的提示，请按下面步骤操作。启用 NAT 只提供网络路径，仍需可用的来宾驱动。
+
+## ARM64 安装器找不到网络
+
+1. 在镜像库选择「准备网卡驱动」。下载完成后，新建 Windows 时勾选「使用 VirtIO 网卡并挂载驱动光盘」。现有实例请先正常关机，在其网络设置中选择 VirtIO 与对应只读光盘。变更只影响这一台实例。
+2. 若要按微软首次设置向导联机，需在了解影响后启用 NAT。它允许访问外网、宿主机和局域网。已有端口转发不会自动删除。测试完可以正常关机并恢复隔离。
+3. Windows 显示「让我们为你连接到网络」时，点「安装驱动程序」，选中卷标为 `NETKVMARM64` 的光盘根目录，点「选择文件夹」。不用在宿主上运行光盘里的程序。不需要禁用驱动签名或安全启动。
+4. 等待上方网络状态变为「已连接」且「下一步」可点。实测该版本下方可能仍短暂保留「找不到网络驱动程序」提示。若无法继续，先在 Windows 设备管理器核对 `Red Hat VirtIO Ethernet Adapter`，再检查 NAT 和宿主网络。
+5. 确认驱动已装入系统后，正常关机，可弹出驱动盘。请保留 VirtIO 型号，切回原网卡型号可能导致断网。
+
+仅在 ARM64 测试过下述驱动生成路径。为其他架构准备驱动时，使用与架构相符的可信官方签名驱动。
+
+```sh
+# 也可在仓库内单独准备驱动，Python 3 只需标准库
+python3 scripts/windows-netkvm.py netkvm-arm64.iso
+meadowvm import netkvm-arm64.iso
+# 核对上一步返回的 id 和 SHA-256。下列切换命令要求目标实例已正常关机
+meadowvm windows-network YOUR_VM virtio iso-59aeb6a680cb7ffc nat --allow-nat
+# 再次正常关机后，移除驱动光盘、保留网卡并回到隔离网络
+meadowvm windows-network YOUR_VM virtio - isolated
+```
+
+脚本也支持 `--source virtio-win-0.1.302.iso`。驱动来自 [virtio-win 项目指定的稳定发布站](https://github.com/virtio-win/virtio-win-pkg-scripts/blob/master/README.md)，固定使用 [Fedora 归档中的 0.1.302-1](https://fedorapeople.org/groups/virt/virtio-win/direct-downloads/archive-virtio/virtio-win-0.1.302-1/) 里 `NetKVM/w11/ARM64` 目录的 INF、CAT、SYS、配套 EXE 及介质许可。驱动版本为 `100.103.104.30200`。指纹取自这份固定镜像，生成器对每个文件检查 SHA-256，不执行任何驱动内容。生成的 ISO 为 581,632 字节，SHA-256 应为 `59aeb6a680cb7ffce6319aa76f0379cf57870b6f7b99695aa179f5fd46f5b5e3`。
+
+本次验收单独核对了 `netkvm.cat` 的签名者 Microsoft Windows Hardware Compatibility Publisher，证书链经 Microsoft Windows Third Party Component CA 2014 到 [Microsoft Root Certificate Authority 2010](https://www.microsoft.com/pki/certs/MicRooCerAut_2010-06-23.crt)。校验了 CAT 内容摘要和 RSA/SHA-256 签名、INF 文件摘要以及 SYS 和 EXE 的 Authenticode 摘要。该验证针对固定版本，未对其他版本做同等确认。
 
 ## 虚拟硬件
 
@@ -23,7 +47,7 @@ MeadowVM 的 Windows 模式为实验性功能。请使用与宿主机架构一�
 | 键鼠 | xHCI、USB 键盘及绝对坐标 USB 平板。 |
 | 显示 | ARM64 使用 ramfb。x86_64 使用 VGA。控制台的 RFB 服务仅监听私有 Unix socket，不暴露 TCP VNC 端口。 |
 | TPM | 每个实例有独立的 `swtpm --tpm2` 进程及 `tpm/` 状态目录。ARM64 使用 TIS，x86_64 使用 CRB，连接经私有套接字对。 |
-| 网络 | e1000e。是否内置对应驱动取决于来宾版本和架构。 |
+| 网络 | 旧实例未设置型号时保留 e1000e。Windows 11 ARM64 已验证 VirtIO 加签名 NetKVM 驱动。 |
 
 ## 固件来源与隔离
 
@@ -68,7 +92,7 @@ ARM64 的 QEMU virt 使用两块各 64 MiB 的 pflash。变量模板只在首次
 reg query HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State /v UEFISecureBootEnabled
 ```
 
-验证没有越过许可、密钥或磁盘确认页，也未安装或激活 Windows。安全启动已启用不能替代完整系统安装、驱动、反作弊或应用兼容性测试。这里使用标准虚拟 pflash 变量存储，不承诺能抵抗宿主机管理员或获得写入固件文件权限的攻击者。
+以上安全启动专项检查止于 WinPE 诊断。后续独立安装测试见下文。安全启动已启用不能替代驱动、反作弊或应用兼容性测试。这里使用标准虚拟 pflash 变量存储，不承诺能抵抗宿主机管理员或获得写入固件文件权限的攻击者。
 
 ## WinPE 首屏实测
 
@@ -81,7 +105,13 @@ reg query HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State /v UEFISecureBo
 | 20 秒 | 800×600 画面显示「Windows 11 安装程序」和「选择语言设置」，语言为简体中文（中国大陆）。 |
 | 40 秒 | 在首屏移动鼠标并只按一次 Tab。指针出现在指定位置，焦点框切换到语言选项，仍停留在同一页。随后终止临时实例并回收磁盘和 TPM 进程。 |
 
-这次验证确认安装介质引导链、基本画面和 USB 键鼠可用。没有点「下一步」，没有接受许可、安装系统或激活。未进入磁盘选择页，不能据此确认 Windows 能识别 NVMe、网卡或正常完成安装。
+该轮验证只覆盖启动与图形交互。另用一次性 64 GiB 空盘测试确认 `stornvme.inf` 对应的标准 NVM Express 控制器和 `tpm.inf` 对应的受信任平台模块 2.0 在 WinPE 中均为已启动。系统能同时读取只读安装盘、独立游戏盘和独立驱动盘。从驱动盘加载已验签的 NetKVM 后，系统识别并启动了 Red Hat VirtIO Ethernet Adapter。游戏盘 `MEADOW` 中的 `BUILD.ZIP` 和 `ABOUT.TXT` 可见。本次使用无可执行程序的传输测试包，不能据此声称可以运行特定游戏。
+
+## Windows 11 专业版安装实测
+
+2026 年 12 月 17 日，另建 4 核、8192 MiB、80 GiB 的全新实例，启用安全启动和 TPM 2.0。使用上述官方简体中文 ARM64 安装盘，选择「我没有产品密钥」和「Windows 11 专业版」，通过硬件要求检查。经该次测试授权确认 Windows 软件许可后，安装器显示唯一的 80 GB 未分配空间。实际完成系统文件写入，并进入安装后首次设置。从虚拟机卸下安装盘后，仍可由 NVMe 系统盘启动。未输入产品密钥，未执行激活。
+
+安装后的系统在 OOBE 命令提示符显示版本 `10.0.26300.9457`。默认 e1000e 没有可用以太网接口。改用 VirtIO 和上述驱动盘后，Windows 自带的安装驱动程序入口显示网络「已连接」，可继续到「正在检查更新」。已安装系统的 `pnputil /enum-devices /class net /connected /bus pci` 显示 `Red Hat VirtIO Ethernet Adapter` 状态为「已启动」，`netsh interface show interface` 显示以太网已启用、已连接。显示输出为 800×600 基本帧缓冲，未检测到独立显示适配器。未验证硬件 3D 加速。
 
 ### 可选的开发者复验
 
@@ -89,7 +119,7 @@ reg query HKLM\SYSTEM\CurrentControlSet\Control\SecureBoot\State /v UEFISecureBo
 
 ```sh
 MEADOWVM_WINDOWS_SECURE=1 \
-MEADOWVM_WINDOWS_TEST_ISO="/absolute/path/to/Windows11_Client_arm64_zh-cn_26300_9457.iso" \
+MEADOWVM_WINDOWS_TEST_ISO="$PWD/Windows11_Client_arm64_zh-cn_26300_9457.iso" \
 MEADOWVM_WINDOWS_TEST_SHA256=cd573df724862300895d0f5d0836e663756d22cc4e964c752efdc05b4fc09e8b \
 go test -count=1 -v -run '^TestWindowsPEBoot$' ./internal/vm
 ```
@@ -99,6 +129,31 @@ go test -count=1 -v -run '^TestWindowsPEBoot$' ./internal/vm
 也可在复验命令中加入 `MEADOWVM_WINPE_INSPECT=1`，使用可选的人工诊断模式。先确认语言选择页可见，再在本轮私有输出目录中创建空文件 `inspect`，触发 Shift+F10。核对 `diagnostic.png` 中的 WinPE 命令提示符后，再创建 `type-query` 以输入上面的固定查询。核对 `check-command.png` 中完整的只读命令后，最后创建 `read-value`。请人工核对 `registry.png` 中的实际值。每个标记仅适用于这次临时测试，不会自动点击安装器。
 
 如需重复 Linux 变量核验，设置 `MEADOWVM_SECURE_TEST_IMAGES` 指向含当前架构可信 Debian 13 genericcloud 镜像的目录，再运行 `go test -count=1 -v -run '^TestSecureGuest$' ./internal/vm`。测试生成独立差量盘和临时 SSH 公钥，只读查询来宾 efivarfs 并回收。变量文件头四个字节为属性，实际状态从偏移量 4 读取。
+
+### 可选的硬件检查模式
+
+在上面的测试命令中另设 `MEADOWVM_WINPE_HARDWARE=1`。若要检查签名驱动盘，可同时设置 `MEADOWVM_WINDOWS_TEST_DRIVERS="$PWD/netkvm-arm64.iso"`。测试会校验官方系统盘和固定驱动盘的 SHA-256，核对临时系统盘的零数据映射和 QMP 设备列表。生成的游戏传输光盘只含示例说明和无程序的 ZIP 文件。
+
+确认临时机显示语言选择页后，按顺序在此次测试的输出目录创建以下空文件。每一步先核对同名前缀的 PNG，再决定是否继续。标记内容不会被当作输入，普通测试流程不含自动安装或接受许可的命令。
+
+| 诊断标记 | 作用 |
+| --- | --- |
+| `01-diagnostics` | 打开 WinPE 命令提示符。 |
+| `02-disks`、`03-read` | 输入并确认只读的 DiskPart 磁盘列表查询。 |
+| `04-volumes`、`05-read` | 核对 UDF 安装盘、MEADOW、可选 NETKVMARM64 各自的盘符。 |
+| `06-nvme`、`07-read` | 查看 NVMe 控制器及驱动。 |
+| `08-tpm`、`09-read` | 查看安全设备是否存在、驱动是否已启动。 |
+| `10-finish` | 结束并清理此次临时机。 |
+
+检查其他设备时可按序号替换标记名。详见 `internal/vm/windows_compat_test.go`。例如系统实际将已核验的只读 NETKVMARM64 光盘分配为 F 盘时，可使用 `driver-f`，查看屏幕上的路径并确认是这张盘后，再用紧接的下一序号 `read`，只在临时 WinPE 加载驱动。通过 `net` 和 `read` 复核。切勿把其他介质盘符当作驱动盘。
+
+## 首次登录与显示
+
+在 Windows 11 专业版的实际测试中，网卡装好后才让该实例临时使用 NAT 完成微软更新。卸下驱动光盘后仍使用 VirtIO 网卡，恢复隔离并冷启动。首次登录可能还有隐私设置，按自己的选择处理。请勿在无人值守的 Agent 任务里预先同意个人数据授权。
+
+在这台 ARM64 测试机上，曾遇到锁屏后画面变黑的情况。QEMU 仍显示运行，系统盘有后台写入，键鼠唤醒和正常关机都没有成功。该次在空闲窗口强制关机，保留磁盘、UEFI 变量和 TPM 的整机副本，核对磁盘后重启，重新出现登录画面。尚未定位根因。遇到类似现象时先尝试重新连接图形控制台、发送组合键和正常关机。强制关机可能损坏数据，请勿在系统更新、重要写入或工作未保存时使用。
+
+首次设置和更新结束后，Windows 11 专业版报告 26H2、内部版本 26300.10251。已在隔离网络下验证资源管理器、记事本、只读光盘和 Edge 中的离线 HTML 小游戏。见[流程与限制](0.4.md)。
 
 ## 其他实测和限制
 

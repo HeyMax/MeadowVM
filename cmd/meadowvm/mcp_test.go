@@ -43,3 +43,29 @@ func TestPrivileges(t *testing.T) {
 		t.Fatal("missing id")
 	}
 }
+
+func TestAgentTools(t *testing.T) {
+	for _, name := range []string{"codex", "deepseek", "antigravity"} {
+		scope, err := parseScope([]string{"--client", name})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, tool := range scope.tools() {
+			got = append(got, tool["name"].(string))
+		}
+		if strings.Join(got, ",") != "environment_list,environment_propose,environment_request_status" {
+			t.Fatal(got)
+		}
+		for _, denied := range []string{"environment_create", "environment_confirm", "environment_stop", "desktop_frame", "desktop_key"} {
+			if _, err := scope.call(denied, nil); err == nil || !strings.Contains(err.Error(), "未授权") {
+				t.Fatal("unexpected tool", denied)
+			}
+		}
+	}
+	for _, args := range []string{"--client missing", "--client", "--client codex --manage", "--desktop v-123456789abc --client antigravity", "--client deepseek --client codex"} {
+		if _, err := parseScope(strings.Fields(args)); err == nil {
+			t.Error(args)
+		}
+	}
+}

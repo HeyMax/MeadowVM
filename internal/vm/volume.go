@@ -121,7 +121,7 @@ func checkVolumes(ctx context.Context, s Spec) error {
 		return errors.New("每台云主机最多挂载 4 块数据盘")
 	}
 	ids := map[string]bool{}
-	paths := map[string]bool{DiskPath(s): true, s.Seed: true, s.Base: true, s.ISO: true, s.Payload: true}
+	paths := map[string]bool{DiskPath(s): true, s.Seed: true, s.Base: true, s.ISO: true, s.Payload: true, s.DriverISO: true}
 	for _, v := range s.Volumes {
 		if !serialPattern.MatchString(v.ID) || ids[v.ID] || paths[v.Path] {
 			return fmt.Errorf("数据盘 ID 或路径无效或重复: %q", v.ID)

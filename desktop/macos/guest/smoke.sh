@@ -13,3 +13,12 @@ codesign -d --entitlements - --xml "$work/meadowvm-macos" > "$work/signed.plist"
 plutil -lint "$work/signed.plist"
 xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$work/cache" Store.swift Configuration.swift tests/StatusProbe.swift -o "$work/check"
 "$work/check" "$work"
+xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 -module-cache-path "$work/cache" Store.swift Configuration.swift Transfer.swift tests/TransferProbe.swift -o "$work/transfer"
+"$work/transfer" "$work"
+for action in --install-latest --install-file; do
+    result=0
+    MEADOWVM_HOME="$work/denied" "$work/meadowvm-macos" "$action" 2>/dev/null || result=$?
+    test "$result" = 2
+    test ! -e "$work/denied"
+done
+echo 'PASS: missing Apple license argument rejected before accessing the guest home'

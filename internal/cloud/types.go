@@ -22,7 +22,7 @@ import (
 	"meadowvm/internal/vm"
 )
 
-const Version = "0.3.0-preview"
+const Version = "0.4.0-preview"
 
 type Host struct {
 	WindowsAccelerator  string `json:"windowsAccelerator"`
@@ -62,6 +62,7 @@ type Image struct {
 	User         string     `json:"user"`
 }
 type Request struct {
+	UseNetKVM   bool   `json:"useNetKVM,omitempty"`
 	Workstation bool   `json:"workstation"`
 	Desktop     bool   `json:"desktop"`
 	Name        string `json:"name"`
@@ -76,6 +77,8 @@ type Snapshot struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 type Instance struct {
+	WindowsNIC    string `json:"windowsNIC,omitempty"`
+	DriverImageID string `json:"driverImageId,omitempty"`
 	SecureBoot    bool   `json:"secureBoot"`
 	Setup         string `json:"setup,omitempty"`
 	SetupMessage  string `json:"setupMessage,omitempty"`
@@ -109,21 +112,22 @@ type State struct {
 	CSRF      string     `json:"csrf,omitempty"`
 }
 type Manager struct {
-	media   map[string]Media
-	upload  chan struct{}
-	backups map[string]*Backup
-	mu      sync.Mutex
-	dir     string
-	lock    *os.File
-	host    Host
-	items   map[string]*Instance
-	volumes map[string]Volume
-	catalog map[string]images.Image
-	images  map[string]*Image
-	flights map[string]*flight
-	ctx     context.Context
-	cancel  context.CancelFunc
-	wg      sync.WaitGroup
+	driverFetch sync.Mutex
+	media       map[string]Media
+	upload      chan struct{}
+	backups     map[string]*Backup
+	mu          sync.Mutex
+	dir         string
+	lock        *os.File
+	host        Host
+	items       map[string]*Instance
+	volumes     map[string]Volume
+	catalog     map[string]images.Image
+	images      map[string]*Image
+	flights     map[string]*flight
+	ctx         context.Context
+	cancel      context.CancelFunc
+	wg          sync.WaitGroup
 }
 type flight struct {
 	done chan struct{}
@@ -236,6 +240,12 @@ func (m *Manager) imageDir() string       { return filepath.Join(m.dir, "images"
 func (m *Manager) spec(v Instance) vm.Spec {
 	dir := m.vmDir(v.ID)
 	spec := vm.Spec{SecureBoot: v.SecureBoot, Desktop: v.Desktop, Windows: v.Windows, Network: v.Network, Ports: v.Ports, Volumes: v.disks, ID: v.ID, Dir: dir, Base: images.Path(m.imageDir(), m.catalog[v.ImageID]), Seed: filepath.Join(dir, "seed.iso"), CPUs: v.CPUs, MemoryMiB: v.MemoryMiB, DiskGiB: v.DiskGiB, SSHPort: v.SSHPort}
+	if v.Windows {
+		spec.WindowsNIC = v.WindowsNIC
+		if mediaID.MatchString(v.DriverImageID) {
+			spec.DriverISO = m.mediaPath(v.DriverImageID)
+		}
+	}
 	if v.ISO {
 		spec.Seed = ""
 		spec.Base = ""

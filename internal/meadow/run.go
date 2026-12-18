@@ -17,6 +17,17 @@ func recheck(s cloud.State, p *proposal) error {
 			return err
 		}
 		if p.intent.System == "windows" {
+			if p.request.UseNetKVM {
+				found := false
+				for _, d := range s.Media {
+					if d.ID == cloud.NetKVMID && !d.Windows {
+						found = true
+					}
+				}
+				if !found {
+					return errors.New("网卡驱动盘已更改，请重新确认")
+				}
+			}
 			if why := windows(s); why != "" {
 				return errors.New(why)
 			}
@@ -38,7 +49,7 @@ func recheck(s cloud.State, p *proposal) error {
 	}
 	b := p.before
 	v, ok := byID(s, b.ID)
-	if !ok || v.Status != b.Status || !v.CreatedAt.Equal(b.CreatedAt) || v.Request != b.Request || v.Network != b.Network || !reflect.DeepEqual(v.Ports, b.Ports) || v.Setup != b.Setup || v.PayloadBytes != b.PayloadBytes || v.MediaAttached != b.MediaAttached || !reflect.DeepEqual(v.Snapshots, b.Snapshots) {
+	if !ok || v.Status != b.Status || !v.CreatedAt.Equal(b.CreatedAt) || v.Request != b.Request || v.Network != b.Network || !reflect.DeepEqual(v.Ports, b.Ports) || v.Setup != b.Setup || v.PayloadBytes != b.PayloadBytes || v.WindowsNIC != b.WindowsNIC || v.DriverImageID != b.DriverImageID || v.MediaAttached != b.MediaAttached || !reflect.DeepEqual(v.Snapshots, b.Snapshots) {
 		return errors.New("目标状态或配置已变化，请重新确认新的方案")
 	}
 	return nil

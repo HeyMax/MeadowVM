@@ -62,6 +62,17 @@ func (m *Manager) Create(r Request) (Instance, error) {
 		return Instance{}, err
 	}
 	media, isISO := m.media[r.ImageID]
+	if r.ImageID == NetKVMID {
+		return Instance{}, errors.New("驱动光盘不能用于安装系统")
+	}
+	withNIC := r.UseNetKVM
+	if withNIC {
+		d, exists := m.media[NetKVMID]
+		if !media.Windows || m.host.Arch != "arm64" || !exists || d.Windows || d.SHA256 != images.NetKVMHash {
+			return Instance{}, errors.New("请先在镜像库中为 Windows ARM64 准备网卡驱动")
+		}
+		r.UseNetKVM = false // only a create-time instruction. Persist the actual devices.
+	}
 	if mediaID.MatchString(r.ImageID) && !isISO {
 		return Instance{}, ErrMissing
 	}
@@ -87,6 +98,10 @@ func (m *Manager) Create(r Request) (Instance, error) {
 		return Instance{}, err
 	}
 	v := &Instance{SecureBoot: media.Windows, ISO: isISO, MediaAttached: isISO, Windows: media.Windows, Network: "isolated", Ports: []vm.Port{}, ID: "v-" + Token(6), Request: r, CreatedAt: time.Now().UTC(), SSHPort: port, Snapshots: []Snapshot{}, Status: "creating"}
+	if withNIC {
+		v.WindowsNIC = "virtio"
+		v.DriverImageID = NetKVMID
+	}
 	if r.Workstation {
 		v.Setup = "waiting"
 		v.SetupMessage = "正在准备 Linux 系统"

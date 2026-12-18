@@ -20,6 +20,7 @@ type macGuest struct {
 	child     *exec.Cmd
 }
 type macState struct {
+	Phase      string  `json:"phase"`
 	Available  bool    `json:"available"`
 	Reason     string  `json:"reason"`
 	Installed  bool    `json:"installed"`

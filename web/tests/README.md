@@ -7,6 +7,7 @@
 ```sh
 node web/tests/console.cjs
 node web/tests/meadow.cjs
+node web/tests/agents.cjs
 ```
 
 如需保存截图，可以设置 `MEADOWVM_UI_SCREENSHOTS`。若已有兼容的 Chromium 可执行文件，可通过 `MEADOWVM_CHROMIUM` 指定路径。
@@ -41,8 +42,9 @@ NODE_PATH="$tools_dir/node_modules" MEADOWVM_UI_SCREENSHOTS=.local/ui-smoke node
 - 自定义 Linux 图形控制台，ISO 拖放、文件选择与导入，Windows 依赖不足时禁用安装，强制图形控制台、最低规格、卸载安装盘及删除。
 - 模拟图形会话、会话失败后重连、全屏轮询、组合键、断开和重连、切换标签释放连接。使用有效及无效的桌面深链接，验证登录票据已被移除。
 - 游戏 ZIP 挂载和移除，已挂载时不显示覆盖入口。
+- Agent 接入页的四个客户端、命令和配置复制、握手与调用记录、全局提醒、过期和被替换的方案、重复点击、跨页冲突、任务成功或失败、后台标签暂停、登出清理及图形桌面焦点保护。`agents.cjs` 只使用模拟客户端记录和剪贴板，不能据此认定第三方客户端已经连通。
 
-本次验证使用 Node.js 25.5.0、Playwright 1.62.0-alpha-1783623505000 和 Chromium 158.0.8127.18。脚本会输出实际工具版本。正常退出会打印 `PASS 51 writes, including 11 deletes`。测试中的 409 和 401 由模拟接口主动返回。
+本次验证使用 Node.js 25.5.0、Playwright 1.62.0-alpha-1783623505000 和 Chromium 158.0.8127.18。脚本会输出实际工具版本。正常退出会打印 `PASS 53 writes, including 11 deletes`。测试中的 409 和 401 由模拟接口主动返回。
 
 浏览器拦截器只在测试中用 `fake-desktop.js` 代替图形传输组件。它会绘制带有 UI TEST 字样的画面，用于检查挂载节点、全屏和会话生命周期，不包含真实桌面数据。
 

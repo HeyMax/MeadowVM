@@ -16,11 +16,13 @@
 
 ## 外部客户端
 
+推荐从侧栏「Agent 接入」开始。[配置与实测说明](agents.md)覆盖 GPT（Codex）、DeepSeek Harness、Antigravity 和 Claude Code。使用 `--client` 时可读取清单和提交待审方案，只有控制台能确认。旧版只读、管理和桌面授权入口仍然保留。
+
 MeadowVM 提供本机 CLI 和基于标准输入输出的 MCP 服务。先打开应用或运行 `meadowvm up`。自动化工具只通过本机用户的私有控制接口工作。它们不会自动向模型发送数据。启用外部 AI 客户端后，工具返回的内容可能被该客户端发给其模型提供商。
 
 ## 启动 MCP
 
-将下面的服务器项添加到支持 [MCP](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) 的本机客户端。标准输入输出协议版本为 2025-06-18。客户端若不能找到命令，请换成本机绝对路径。只装了 Mac 应用时可用该应用内的 `Contents/Resources/meadowvm`。
+将下面的服务器项添加到支持 [MCP](https://modelcontextprotocol.io/specification/2025-06-18/server/tools) 的本机客户端。按客户端请求协商 stdio 协议版本，无法匹配时返回 2025-06-18。客户端若不能找到命令，请换成本机绝对路径。只装了 Mac 应用时可用该应用内的 `Contents/Resources/meadowvm`。
 
 ```json
 {

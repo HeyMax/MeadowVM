@@ -299,6 +299,12 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 			r.DiskGiB = 80
 			r.Desktop = true
 			extra = "仅引导正版安装盘。安全启动、TPM 2.0，默认隔离。许可和安装由你完成，不保证 3D 加速。"
+			for _, d := range s.Media {
+				if s.Host.Arch == "arm64" && d.ID == cloud.NetKVMID && !d.Windows {
+					r.UseNetKVM = true
+					extra += " 将使用 VirtIO 网卡并挂载只读 NetKVM 驱动盘，需在 Windows 内安装。"
+				}
+			}
 			if s.Host.WindowsAccelerator == "tcg" {
 				extra += " 兼容模式使用软件模拟，可能等待两分钟以上。"
 			}

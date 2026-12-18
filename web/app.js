@@ -128,6 +128,7 @@ function route() {
   return {
     page: ({
       '#images': 'images',
+      '#agents': 'agents',
       '#host': 'host',
       '#volumes': 'volumes',
       '#backups': 'backups',
@@ -263,6 +264,7 @@ async function api(path, body, method = 'GET', timeout = method === 'GET' ? 9000
   return json;
 }
 function logout() {
+  globalThis.AgentHub?.clear();
   globalThis.MeadowUI?.clear();
   closeDesktop();
   loggedOut = true;
@@ -343,6 +345,7 @@ function refresh(manual = false) {
     render();
     if (manual) {
       syncMac(true);
+      globalThis.AgentHub?.refresh();
       refreshEvents();
       toast('已同步最新状态');
     }
@@ -350,6 +353,7 @@ function refresh(manual = false) {
     if (loggedOut) return;
     connected = false;
     globalThis.MeadowUI?.sync();
+    globalThis.AgentHub?.sync();
     qs('#nav-create').disabled = true;
     qs('#connection').className = 'status error';
     qs('#connection').textContent = '连接中断';
@@ -369,6 +373,7 @@ function refresh(manual = false) {
 function render() {
   if (!state || !connected) return;
   globalThis.MeadowUI?.sync();
+  globalThis.AgentHub?.sync();
   syncMac();
   const { host, images, instances, media } = state;
   const r = route(), actual = getVM(r.id);
@@ -384,6 +389,7 @@ function render() {
     volumes: '云盘',
     backups: '备份',
     events: '事件日志',
+    agents: 'Agent 接入',
   })[r.page];
   document.title = qs('#title').textContent + ' · MeadowVM';
   qs('#parent').hidden = r.page !== 'vm';
@@ -432,6 +438,12 @@ function render() {
     if (current && current.textContent !== vmLabel(vm)) current.replaceWith(vmStatus(vm));
     updateSetupPanel(qs('.setup-panel'), vm, 'desktop');
     powerButtons(vm);
+    return;
+  }
+  if (r.page === 'agents') {
+    viewKey = null;
+    if (globalThis.AgentHub) globalThis.AgentHub.mount();
+    else main.replaceChildren(div('waiting', '正在加载接入中心…'));
     return;
   }
   const nextKey = JSON.stringify([
@@ -558,7 +570,7 @@ function home() {
       alpine && el('small', 'hero-install', '首次需从 Alpine 官方源下载桌面软件，云主机保持网络隔离。'),
       div(
         'actions quick-links',
-        (server || state.media.length > 0) && !host.problem &&
+        (server || installers().length > 0) && !host.problem &&
           enabled(button('create', '自定义配置', 'adjust', 'text-link custom-create'), !actionBusy),
         native,
       ),
@@ -616,7 +628,7 @@ function home() {
       macState?.available && !macFailure && button('open-mac', 'macOS', 'auto', 'btn compact'),
       enabled(
         button('create', '新建云主机', 'plus', 'btn primary'),
-        !host.problem && (images.length || state.media.length) && !actionBusy,
+        !host.problem && (images.length || installers().length) && !actionBusy,
       ),
     ),
     list,
@@ -923,7 +935,7 @@ function macSection() {
   const description = macFailure ||
     (available
       ? macState.installing
-        ? '安装中'
+        ? (macState.phase === 'download' ? '正在下载恢复映像' : '正在安装系统')
         : macState.running
         ? '正在运行'
         : macState.installed
@@ -936,10 +948,10 @@ function macSection() {
   section.append(div('line', el('h3', '', 'macOS 实验环境'), action), sub(description));
   if (macState?.installing && typeof macState.progress === 'number') {
     const bar = el('progress');
-    bar.setAttribute('aria-label', 'macOS 安装进度');
+    bar.setAttribute('aria-label', macState.phase === 'download' ? 'macOS 下载进度' : 'macOS 安装进度');
     bar.max = 1;
     bar.value = Math.max(0, macState.progress > 1 ? macState.progress / 100 : macState.progress);
-    section.append(bar);
+    section.append(bar, el('small', '', Math.floor(bar.value * 100) + '%'));
   }
   if (macState?.version || macState?.model) {
     section.append(sub([macState.version, macState.model].filter(Boolean).join(' · ')));
@@ -987,7 +999,7 @@ function library() {
     div(
       'platforms',
       platform('linux', 'Linux', state.images.length + ' 个版本', 'terminal'),
-      platform('windows', 'Windows / ISO', state.media.length + ' 张安装盘', 'cd'),
+      platform('windows', 'Windows / ISO', installers().length + ' 张安装盘', 'cd'),
       platform('macos', 'macOS', macState?.available && !macFailure ? '原生面板' : 'Apple 芯片 Mac', 'auto'),
     ),
     linuxSection(),
@@ -1000,6 +1012,21 @@ function pairs(...list) {
 }
 function group(name, content) {
   return el('section', 'group', el('h3', '', name), content);
+}
+const netkvmID = 'iso-59aeb6a680cb7ffc';
+const installers = () => state.media.filter((m) => m.id !== netkvmID);
+const hasNetKVM = () => state.host.arch === 'arm64' && !!getMedia(netkvmID) && !getMedia(netkvmID).windows;
+function driverCard() {
+  if (state.host.arch !== 'arm64') return null;
+  const ready = hasNetKVM();
+  const info = div('secure-description', el('strong', '', 'Windows 11 ARM64 网卡'),
+    sub(ready ? 'VirtIO 驱动盘已就绪。新建 Windows 时可随安装盘一起挂载。'
+      : '若安装时找不到网络，可先准备一张只读 NetKVM 驱动盘。'),
+    el('small', '', ready
+      ? '在 Windows 联网页选择「安装驱动程序」，浏览 NETKVMARM64 光盘。需要上网时，关机后在网络设置中启用 NAT。'
+      : '只从 Fedora 下载并校验约 500 KB 的驱动文件。不会更改现有主机或开启网络。'));
+  return div('secure-card', icon('cd'), info, !ready &&
+    enabled(mutate(button('prepare-driver', '准备网卡驱动', 'download', 'btn compact')), !actionBusy));
 }
 function windowsMode() {
   const h = state.host;
@@ -1493,7 +1520,7 @@ function quickCreate() {
   });
 }
 function create(imageId) {
-  if (!state || (!usableImages().length && !state.media.length) || state.host.problem || actionBusy) return;
+  if (!state || (!usableImages().length && !installers().length) || state.host.problem || actionBusy) return;
   if (smallScreen.matches) setPanel(false);
   const alpine = usableImage(workstationImage);
   if (getImage(imageId)?.deprecated) {
@@ -1532,6 +1559,13 @@ function create(imageId) {
       el('small', '', '可查看启动画面和终端，不安装桌面环境。'),
     ),
   );
+  const netkvm = el('input');
+  netkvm.type = 'checkbox';
+  netkvm.name = 'useNetKVM';
+  netkvm.checked = hasNetKVM();
+  const nicRow = el('label', 'consent display-choice', netkvm,
+    div('row-title', el('strong', '', '使用 VirtIO 网卡并挂载驱动光盘'),
+      el('small', '', '在 Windows 联网页选择安装驱动。默认仍为隔离网络。')));
   const message = div('network compact');
   const label = field('系统镜像', source);
   const sourceBox = div('', label, help);
@@ -1556,6 +1590,7 @@ function create(imageId) {
     sourceBox,
     resources,
     desktopRow,
+    nicRow,
     message,
   );
   let purpose = '', generated = '', cloudDisplay = false;
@@ -1578,6 +1613,7 @@ function create(imageId) {
     chosen[purpose] = source.value;
     desktop.checked = workstation || !!iso || cloudDisplay;
     desktop.disabled = workstation || !!iso;
+    nicRow.hidden = !win || !hasNetKVM();
     desktopRow.hidden = purpose !== 'server';
     label.querySelector('span').textContent = iso ? '安装盘' : '系统镜像';
     source.disabled = workstation;
@@ -1614,7 +1650,7 @@ function create(imageId) {
       name.value = generated;
     }
     source.replaceChildren();
-    const choices = purpose === 'iso' ? state.media : purpose === 'desktop' ? [alpine] : usableImages();
+    const choices = purpose === 'iso' ? installers() : purpose === 'desktop' ? [alpine] : usableImages();
     for (const item of choices) {
       const option = new Option(
         item.name + ' · ' + item.arch +
@@ -1684,6 +1720,10 @@ function create(imageId) {
       memoryMiB: ram.valueAsNumber,
       diskGiB: disk.valueAsNumber,
     };
+    if (iso?.windows && !nicRow.hidden && netkvm.checked) {
+      if (!hasNetKVM()) { formError('驱动光盘已改变，请重新选择。'); return; }
+      data.useNetKVM = true;
+    }
     if (purpose === 'desktop') data.workstation = true;
     if (iso || desktop.checked || data.workstation) data.desktop = true;
     launch(data);
@@ -1845,6 +1885,12 @@ document.addEventListener('click', (event) => {
       break;
     case 'verify-image':
       send('/api/images/' + encoded(id) + '/verify', {}, '已请求校验镜像，请查看镜像状态。');
+      break;
+    case 'prepare-driver':
+      if (state.host.arch === 'arm64' && !hasNetKVM()) {
+        showForm('准备 Windows 网卡驱动', sub('将从 Fedora 的 virtio-win 0.1.302 获取固定版本的五个文件，校验后保存为独立光盘。驱动仅在客机内由你选择安装。'), '下载并校验', () =>
+          send('/api/windows-driver', {}, '网卡驱动盘已就绪。新建 Windows 主机时可一起挂载。'));
+      }
       break;
     case 'secure-boot':
       if (
@@ -2219,13 +2265,18 @@ function networkInfo(v, editable) {
     div(
       'network-info',
       div('line', div('row-title', el('strong', '', networkName(v)), span('muted', explain)), modify),
+      v.windows && sub('网卡 · ' + (v.windowsNIC === 'virtio' ? 'VirtIO' : 'Intel E1000E') +
+        (v.driverImageId ? '　驱动盘 · ' + (getMedia(v.driverImageId)?.name || '未找到') : '')),
       editable && !canConfigure(v) ? el('small', '', '关机后可以调整 vCPU、内存和网络。') : null,
       rows.length ? div('port-view', ...rows) : null,
     ),
   );
 }
 function configuration(v) {
-  return { cpus: v.cpus, memoryMiB: v.memoryMiB, network: v.network || 'isolated', ports: v.ports || [] };
+  return {
+    cpus: v.cpus, memoryMiB: v.memoryMiB, network: v.network || 'isolated', ports: v.ports || [],
+    ...(v.windows ? { windowsNIC: v.windowsNIC || 'e1000e', driverImageId: v.driverImageId || '' } : {}),
+  };
 }
 function configure(v) {
   const current = configuration(v);
@@ -2241,6 +2292,28 @@ function configure(v) {
   mode.add(new Option('隔离网络 · 禁止出站', 'isolated'));
   mode.add(new Option('NAT · 允许出站', 'nat'));
   mode.value = current.network;
+  let windowsDevices, nic, driver;
+  if (v.windows) {
+    nic = el('select');
+    nic.name = 'windowsNIC';
+    nic.add(new Option('Intel E1000E', 'e1000e'));
+    nic.add(new Option('VirtIO · 需 NetKVM 驱动', 'virtio'));
+    nic.value = current.windowsNIC;
+    driver = el('select');
+    driver.name = 'driverImageId';
+    driver.add(new Option('不挂载', ''));
+    for (const item of state.media) {
+      if (!item.windows && item.id !== v.imageId) driver.add(new Option(item.name, item.id));
+    }
+    if (current.driverImageId && !getMedia(current.driverImageId)) {
+      driver.add(new Option('原驱动盘不可用，请卸载或更换', current.driverImageId));
+    }
+    driver.value = current.driverImageId;
+    windowsDevices = div('form-content',
+      div('pair-fields', field('Windows 网卡', nic), field('只读驱动光盘', driver)),
+      sub('如果 Windows 没有识别网卡，可从镜像库导入可信的驱动 ISO，再选用相应网卡。只挂载光盘，不会自动安装驱动。'),
+    );
+  }
   const check = el('input');
   check.type = 'checkbox';
   check.name = 'trust';
@@ -2276,6 +2349,7 @@ function configure(v) {
   const body = div(
     'form-content',
     div('pair-fields', field('vCPU（核）', cpu, cpu.min + '–8'), field('内存（MiB）', ram, ram.min + '–16384')),
+    windowsDevices,
     field('网络', mode),
     warning,
     div(
@@ -2314,7 +2388,9 @@ function configure(v) {
     }
     send(
       apiVM(v),
-      { cpus: cpu.valueAsNumber, memoryMiB: ram.valueAsNumber, network: mode.value, ports },
+      { cpus: cpu.valueAsNumber, memoryMiB: ram.valueAsNumber, network: mode.value, ports,
+        ...(v.windows ? {windowsNIC: nic.value, driverImageId: driver.value} : {}),
+      },
       '配置已保存，下次启动生效。',
       'PATCH',
     );
@@ -2713,7 +2789,7 @@ function mediaLibrary() {
     selectMedia(e.dataTransfer.files[0]);
   });
   const items = state.media.map((i) => {
-    const used = state.instances.some((v) => v.imageId === i.id && v.mediaAttached);
+    const used = state.instances.some((v) => (v.imageId === i.id && v.mediaAttached) || v.driverImageId === i.id);
     const checksum = el('details', 'checksum', el('summary', '', 'SHA-256'), el('code', '', i.sha256 || '—'));
     return div(
       'row media-row',
@@ -2723,13 +2799,13 @@ function mediaLibrary() {
         div(
           'row-title',
           el('strong', '', i.name),
-          span('muted', [i.windows ? 'Windows · 实验性' : 'ISO', i.arch, bytes(i.size)].join(' · ')),
+          span('muted', [i.id === netkvmID ? '只读网卡驱动' : i.windows ? 'Windows · 实验性' : 'ISO', i.arch, bytes(i.size)].join(' · ')),
           checksum,
         ),
       ),
       div(
         'actions',
-        enabled(
+        i.id !== netkvmID && enabled(
           button('create', '安装系统', 'auto', 'btn compact', i.id),
           !state.host.problem && !actionBusy && !(i.windows && windowsBlock()),
           i.windows ? windowsBlock() : '请检查宿主机',
@@ -2737,7 +2813,7 @@ function mediaLibrary() {
         enabled(
           mutate(button('delete-media', '删除', 'trash', 'btn compact danger', i.id)),
           !used,
-          '请先卸载安装盘',
+          '请先卸载安装盘或驱动盘',
         ),
       ),
     );
@@ -2763,6 +2839,7 @@ function mediaLibrary() {
     windowsMode() && note(windowsMode()),
     state.host.windowsProblem && note('Windows 依赖未就绪。' + state.host.windowsProblem),
     secureBootCard(),
+    driverCard(),
     items.length ? div('list', ...items) : null,
     cli,
     div(

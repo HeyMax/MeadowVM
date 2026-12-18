@@ -12,6 +12,7 @@ struct GuestError: LocalizedError {
 }
 
 struct GuestInfo: Codable {
+    var phase = "idle"
     var available = false
     var reason = ""
     var installed = false
@@ -40,6 +41,66 @@ struct Activity: Codable {
     var version: String
     var progress: Double
     var error: String
+}
+
+// The same pathname may point to different bytes by the time an installer is
+// confirmed. Keep a small local identity snapshot, never a security-scoped URL.
+struct RestoreFile: Equatable, Identifiable {
+    let url: URL
+    let bytes: Int64
+    let modifiedSeconds: Int
+    let modifiedNanos: Int
+    private let changedSeconds: Int
+    private let changedNanos: Int
+    private let device: dev_t
+    private let inode: ino_t
+    var id: String { url.lastPathComponent }
+    var size: String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+    var timestamp: String {
+        Date(timeIntervalSince1970: TimeInterval(modifiedSeconds)).formatted(
+            date: .abbreviated, time: .shortened)
+    }
+
+    init(_ url: URL, managed: Bool = false) throws {
+        guard url.isFileURL, url.pathExtension.lowercased() == "ipsw" else {
+            throw GuestError("请选择 Mac 上已下载的 IPSW 恢复映像。")
+        }
+        var entry = stat()
+        guard lstat(url.path, &entry) == 0, entry.st_mode & S_IFMT == S_IFREG, entry.st_size > 0,
+            access(url.path, R_OK) == 0
+        else {
+            throw GuestError("恢复映像不可用。请检查文件是否下载完成、可读，且不是符号链接。")
+        }
+        if managed && (entry.st_uid != geteuid() || entry.st_nlink != 1 || entry.st_mode & 0o022 != 0) {
+            throw GuestError("上次下载的恢复映像未通过文件检查。")
+        }
+        self.url = url
+        bytes = entry.st_size
+        device = entry.st_dev
+        inode = entry.st_ino
+        modifiedSeconds = entry.st_mtimespec.tv_sec
+        modifiedNanos = entry.st_mtimespec.tv_nsec
+        changedSeconds = entry.st_ctimespec.tv_sec
+        changedNanos = entry.st_ctimespec.tv_nsec
+    }
+
+    func revalidate() throws {
+        guard self == (try RestoreFile(url)) else {
+            throw GuestError("选定的 IPSW 在检查后发生了变化，请重新选择并核对版本。")
+        }
+    }
+}
+
+struct SpaceCheck {
+    let available: UInt64
+    let downloads: Bool
+    var recommended: UInt64 { systemDiskBytes + (downloads ? 26 * GiB : 0) }
+    var low: Bool { available < recommended }
+    var advice: String {
+        if available == 0 { return "无法确认可用空间，请检查数据目录并刷新。" }
+        if low { return "低于建议预留的 \(recommended/GiB) GiB，空间不足可能中断安装。" }
+        return downloads ? "建议预留 90 GiB（含下载映像），实际占用取决于版本。" : "建议预留 64 GiB，系统盘按实际写入占用空间。"
+    }
 }
 
 struct GuestStore {
@@ -76,13 +137,55 @@ struct GuestStore {
 
     func freeSpace() -> UInt64 {
         for url in [root, home, home.deletingLastPathComponent()] {
-            if let values = try? url.resourceValues(forKeys: [.volumeAvailableCapacityKey]),
-                let free = values.volumeAvailableCapacity
-            {
-                return UInt64(max(0, free))
+            var s = statfs()
+            if statfs(url.path, &s) == 0 {
+                return UInt64(s.f_bavail) * UInt64(s.f_bsize)
             }
+            if errno != ENOENT { return 0 }
         }
         return 0
+    }
+
+    func downloadCapacity() -> UInt64 {
+        // During transfer the temporary volume may differ from the private VM volume.
+        var s = statfs()
+        let destination = freeSpace()
+        guard statfs(FileManager.default.temporaryDirectory.path, &s) == 0 else { return destination }
+        return min(destination, UInt64(s.f_bavail) * UInt64(s.f_bsize))
+    }
+
+    // Show only files written by this helper. Exclude partial files, arbitrary
+    // links, foreign files and files outside the private data directory.
+    func recoveryImages() throws -> [RestoreFile] {
+        guard try directory(home, create: false), try directory(root, create: false) else { return [] }
+        return try FileManager.default.contentsOfDirectory(atPath: root.path).compactMap { name in
+            guard name.hasPrefix("Restore-"), name.hasSuffix(".ipsw"),
+                let id = UUID(uuidString: String(name.dropFirst(8).dropLast(5))),
+                "Restore-" + id.uuidString + ".ipsw" == name
+            else { return nil }
+            return try? RestoreFile(root.appendingPathComponent(name), managed: true)
+        }.sorted {
+            $0.modifiedSeconds == $1.modifiedSeconds
+                ? $0.id < $1.id : $0.modifiedSeconds > $1.modifiedSeconds
+        }
+    }
+
+    // Just an informational hint. Resume only trusts ranges checked against the
+    // fresh Apple validator and re-hashed from a private, open file descriptor.
+    func hasPartialDownload() -> Bool {
+        guard (try? directory(home, create: false)) == true, (try? directory(root, create: false)) == true,
+            let entries = try? FileManager.default.contentsOfDirectory(atPath: root.path)
+        else { return false }
+        return entries.contains { name in
+            guard name.hasPrefix(".restore-"), name.hasSuffix(".partial") else { return false }
+            let key = name.dropFirst(9).dropLast(8)
+            guard key.utf8.count == 64, key.allSatisfy({ "0123456789abcdef".contains($0) }) else {
+                return false
+            }
+            var info = stat()
+            return lstat(root.appendingPathComponent(name).path, &info) == 0 && regular(info)
+                && info.st_size > 0 && info.st_mode & 0o077 == 0
+        }
     }
 
     private func directory(_ url: URL, create: Bool) throws -> Bool {
@@ -175,6 +278,9 @@ struct GuestStore {
             {
                 info.error = a.error
                 if active {
+                    if ["download", "install", "starting", "running", "stopping"].contains(a.phase) {
+                        info.phase = a.phase
+                    }
                     info.running = ["running", "stopping"].contains(a.phase)
                     info.installing = ["download", "install"].contains(a.phase)
                     if info.installing { info.version = a.version }

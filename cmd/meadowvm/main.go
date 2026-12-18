@@ -21,6 +21,7 @@ import (
 	"syscall"
 	"time"
 
+	"meadowvm/internal/agents"
 	"meadowvm/internal/cloud"
 	"meadowvm/internal/control"
 	"meadowvm/internal/vm"
@@ -60,6 +61,7 @@ func usage() {
   meadowvm create NAME [CPU MiB GiB] [--image ID] [--desktop|--workstation]
   meadowvm media | import FILE.iso [--windows]
   meadowvm desktop NAME | screenshot NAME FILE.png
+  meadowvm windows-network NAME e1000e|virtio ISO_ID|- isolated|nat [--allow-nat]
   meadowvm key NAME ctrl+alt+delete | click NAME X Y [left|right]
   meadowvm payload NAME BUILD.zip | unmount-payload NAME | eject NAME
   meadowvm start|stop|restart|force-stop|log|ssh NAME
@@ -73,7 +75,9 @@ func usage() {
   meadowvm restore NAME SNAPSHOT_ID --yes
   meadowvm rm NAME --yes         仅删除已停止的云主机
   meadowvm ssh NAME [COMMAND ...]
-  meadowvm mcp [--manage] [--desktop INSTANCE_ID]
+  meadowvm agents [codex|deepseek|antigravity|claude]
+  meadowvm agents install deepseek|antigravity
+  meadowvm mcp [--client NAME | --manage] [--desktop INSTANCE_ID]
   meadowvm version`)
 }
 func run(args []string) error {
@@ -82,6 +86,40 @@ func run(args []string) error {
 	}
 	op := args[0]
 	switch op {
+	case "agents":
+		if len(args) == 3 && args[1] == "install" {
+			if os.Geteuid() == 0 {
+				return errors.New("请使用普通账户接入 Agent")
+			}
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return err
+			}
+			exe, err := os.Executable()
+			if err != nil {
+				return err
+			}
+			path, err := agents.Install(home, exe, args[2])
+			if err != nil {
+				return err
+			}
+			if path != "" {
+				fmt.Println("原配置备份", path)
+			}
+			fmt.Println("已添加 MeadowVM。请重新加载客户端的 MCP 连接或新建会话。")
+			return nil
+		}
+		if len(args) == 1 {
+			printJSON(agents.Clients())
+			return nil
+		}
+		for _, p := range agents.Clients() {
+			if len(args) == 2 && p.ID == args[1] {
+				fmt.Println(p.Snippet)
+				return nil
+			}
+		}
+		return errors.New("meadowvm agents [codex|deepseek|antigravity|claude]")
 	case "mcp":
 		return serveMCP(args[1:], os.Stdin, os.Stdout)
 	case "help", "--help", "-h":
@@ -242,6 +280,24 @@ func run(args []string) error {
 	}
 	path := "/api/instances/" + vm.ID
 	switch op {
+	case "windows-network":
+		if !vm.Windows || vm.Status != "stopped" || len(args) < 5 || len(args) > 6 {
+			return errors.New("请对已关机的 Windows 执行 windows-network NAME e1000e|virtio ISO_ID|- isolated|nat [--allow-nat]")
+		}
+		nic, iso, network := args[2], args[3], args[4]
+		if nic != "virtio" && nic != "e1000e" {
+			return errors.New("请选择 virtio 或 e1000e")
+		}
+		if iso == "-" {
+			iso = ""
+		}
+		if network == "nat" && (len(args) != 6 || args[5] != "--allow-nat") {
+			return errors.New("NAT 允许访问外网、宿主机和局域网，请明确传入 --allow-nat")
+		}
+		if network != "nat" && (network != "isolated" || len(args) != 5) {
+			return errors.New("无效网络或多余参数")
+		}
+		return cl.request("PATCH", path, cloud.Config{CPUs: vm.CPUs, MemoryMiB: vm.MemoryMiB, Ports: vm.Ports, Network: network, WindowsNIC: &nic, DriverImageID: &iso}, nil)
 	case "key", "click":
 		input, err := parseInput(op, args[2:])
 		if err != nil {

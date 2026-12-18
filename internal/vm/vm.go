@@ -18,6 +18,7 @@ import (
 )
 
 type Spec struct {
+	WindowsNIC, DriverISO             string
 	SecureBoot                        bool
 	Payload                           string
 	Desktop, Windows                  bool
@@ -219,6 +220,9 @@ func (h host) args(s Spec, sock string) []string {
 	if s.Windows {
 		root = "nvme,drive=root,serial=" + id[:20]
 		nic = "e1000e"
+		if s.WindowsNIC == "virtio" {
+			nic = "virtio-net-pci"
+		}
 	}
 	args = append(args, "-device", root+",bootindex="+fmt.Sprint(boot))
 	if !s.Windows && s.Seed != "" {
@@ -256,6 +260,9 @@ func Start(ctx context.Context, s Spec) error {
 		return err
 	}
 	if err := s.checkNetwork(); err != nil {
+		return err
+	}
+	if err := checkWindowsDevices(s); err != nil {
 		return err
 	}
 	if s.Windows {

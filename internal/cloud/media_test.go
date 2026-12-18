@@ -119,3 +119,75 @@ func TestPayload(t *testing.T) {
 		t.Fatal("stale payload")
 	}
 }
+
+func TestWindowsNetworkAndDriverMedia(t *testing.T) {
+	m := testManager(t)
+	buf := make([]byte, 96<<10)
+	copy(buf[16*2048+1:], "CD001")
+	installer, e := m.Import(context.Background(), "system.iso", true, int64(len(buf)), bytes.NewReader(buf))
+	if e != nil {
+		t.Fatal(e)
+	}
+	buf[1234] = 1
+	drivers, e := m.Import(context.Background(), "network.iso", false, int64(len(buf)), bytes.NewReader(buf))
+	if e != nil {
+		t.Fatal(e)
+	}
+	id := "v-a00101010101"
+	v := &Instance{ID: id, ISO: true, Windows: true, MediaAttached: true, Status: "stopped", Network: "isolated", Request: Request{Name: "test-windows", Desktop: true, CPUs: 2, MemoryMiB: 4096, DiskGiB: 64, ImageID: installer.ID}}
+	if e := os.Mkdir(m.vmDir(id), 0700); e != nil {
+		t.Fatal(e)
+	}
+	m.mu.Lock()
+	m.items[id] = v
+	m.mu.Unlock()
+	nic, disc := "virtio", drivers.ID
+	c := Config{CPUs: 2, MemoryMiB: 4096, Network: "isolated", WindowsNIC: &nic, DriverImageID: &disc}
+	if err := m.Configure(id, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteMedia(disc); err == nil {
+		t.Fatal("deleted active driver disc")
+	}
+	spec := m.spec(*v)
+	if spec.WindowsNIC != "virtio" || spec.DriverISO != m.mediaPath(drivers.ID) || spec.ISO != m.mediaPath(installer.ID) {
+		t.Fatal("wrong drive selection")
+	}
+	if err := m.verifyMedia(disc, spec.DriverISO); err != nil {
+		t.Fatal(err)
+	}
+	if e := os.Chmod(spec.DriverISO, 0600); e != nil {
+		t.Fatal(e)
+	}
+	buf[1234] = 3
+	if err := os.WriteFile(spec.DriverISO, buf, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.verifyMedia(disc, spec.DriverISO); err == nil {
+		t.Fatal("tampered driver disc accepted")
+	}
+	for _, bad := range []string{installer.ID, "../../data", "iso-0000000000000000"} {
+		disc = bad
+		if err := m.Configure(id, c); err == nil {
+			t.Fatal(bad)
+		}
+	}
+	disc = ""
+	nic = "arbitrary"
+	if err := m.Configure(id, c); err == nil {
+		t.Fatal("arbitrary device type")
+	}
+	if v.DriverImageID != drivers.ID || v.WindowsNIC != "virtio" {
+		t.Fatal("failed changes persisted")
+	}
+	nic = "e1000e"
+	if err := m.Configure(id, c); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteMedia(drivers.ID); err != nil {
+		t.Fatal(err)
+	}
+	if v.Network != "isolated" || v.DriverImageID != "" || !v.MediaAttached {
+		t.Fatal("unexpected state")
+	}
+}

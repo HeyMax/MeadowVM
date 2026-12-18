@@ -8,7 +8,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"meadowvm/internal/agents"
 	"meadowvm/internal/cloud"
+	"meadowvm/internal/meadow"
 	"meadowvm/internal/vm"
 	"net/http"
 	"strings"
@@ -22,6 +24,7 @@ type rpcRequest struct {
 	Params  json.RawMessage `json:"params"`
 }
 type aiScope struct {
+	client string
 	manage bool
 	screen string
 }
@@ -30,6 +33,12 @@ func parseScope(args []string) (aiScope, error) {
 	var scope aiScope
 	for len(args) > 0 {
 		switch args[0] {
+		case "--client":
+			if len(args) < 2 || scope.client != "" || !agents.Valid(args[1]) {
+				return scope, errors.New("请指定 codex、deepseek、antigravity 或 claude")
+			}
+			scope.client = args[1]
+			args = args[1:]
 		case "--manage":
 			scope.manage = true
 		case "--desktop":
@@ -42,6 +51,9 @@ func parseScope(args []string) (aiScope, error) {
 			return scope, fmt.Errorf("未知选项 %s", args[0])
 		}
 		args = args[1:]
+	}
+	if scope.client != "" && (scope.manage || scope.screen != "") {
+		return aiScope{}, errors.New("Agent 接入只能查看和提交方案，不可叠加管理或桌面权限")
 	}
 	return scope, nil
 }
@@ -56,6 +68,14 @@ func (s aiScope) tools() []object {
 	}
 	str := object{"type": "string"}
 	add("environment_list", "读取本机环境规格和镜像、实例状态，不返回令牌、SSH 路径或日志。", object{}, nil, true)
+	if s.client != "" {
+		add("environment_propose", "Submit one VM change for human review in MeadowVM. Never executes or approves it. For create, provide name and an exact Linux imageId or imported Windows media ID from environment_list. Windows boots an installer only. Use workstation=true only for Alpine desktop. Other actions require instanceId, resize uses cpus or memoryMiB. Never send secrets.", object{
+			"action": object{"type": "string", "enum": []string{"create", "start", "stop", "restart", "resize", "snapshot", "backup"}},
+			"name":   str, "imageId": str, "instanceId": str, "workstation": object{"type": "boolean"},
+			"cpus": object{"type": "integer", "minimum": 1, "maximum": 8}, "memoryMiB": object{"type": "integer", "minimum": 512, "maximum": 16384}, "diskGiB": object{"type": "integer", "minimum": 2, "maximum": 256},
+		}, []string{"action"}, false)
+		add("environment_request_status", "Check one proposal by requestId. Pending requires a human decision in MeadowVM. Never approve a request yourself.", object{"requestId": str}, []string{"requestId"}, true)
+	}
 	if s.manage {
 		add("environment_create", "按需创建一台隔离的 Linux 或安装盘环境。仅在用户明确要求时创建，分配前核对规格。", object{
 			"name": str, "imageId": str, "cpus": object{"type": "integer", "minimum": 1, "maximum": 8},
@@ -83,7 +103,13 @@ func strictArgs(raw json.RawMessage, target any) error {
 	}
 	d := json.NewDecoder(bytes.NewReader(raw))
 	d.DisallowUnknownFields()
-	return d.Decode(target)
+	if err := d.Decode(target); err != nil {
+		return err
+	}
+	if d.Decode(new(any)) != io.EOF {
+		return errors.New("请只提交一个参数对象")
+	}
+	return nil
 }
 func textBlock(val any) object {
 	data, _ := json.Marshal(val)
@@ -109,13 +135,46 @@ func (s aiScope) call(name string, args json.RawMessage) (object, error) {
 	}
 	c.csrf = state.CSRF
 	switch name {
+	case "environment_propose", "environment_request_status":
+		evt := object{"client": s.client, "tool": name}
+		if name == "environment_propose" {
+			var req meadow.ExternalRequest
+			if err := strictArgs(args, &req); err != nil {
+				return nil, err
+			}
+			evt["request"] = req
+		} else {
+			var req struct {
+				ID string `json:"requestId"`
+			}
+			if err := strictArgs(args, &req); err != nil || req.ID == "" {
+				return nil, errors.New("缺少 requestId")
+			}
+			evt["id"] = req.ID
+		}
+		var result json.RawMessage
+		if err := c.request("POST", "/api/agents/event", evt, &result); err != nil {
+			return nil, err
+		}
+		return textBlock(result), nil
 	case "environment_list":
+		if err := strictArgs(args, &struct{}{}); err != nil {
+			return nil, err
+		}
+		if s.client != "" {
+			if e = c.request("POST", "/api/agents/event", object{"client": s.client, "tool": name}, nil); e != nil {
+				return nil, e
+			}
+		}
 		var list = []object{}
 		for _, v := range state.Instances {
-			list = append(list, object{"id": v.ID, "name": v.Name, "imageId": v.ImageID, "status": v.Status, "desktop": v.Desktop, "setup": v.Setup, "sshReady": !v.ISO && v.Ready, "memoryMiB": v.MemoryMiB, "cpus": v.CPUs, "diskGiB": v.DiskGiB})
+			list = append(list, object{"id": v.ID, "name": v.Name, "imageId": v.ImageID, "status": v.Status, "desktop": v.Desktop, "windows": v.Windows, "secureBootConfigured": v.SecureBoot, "installerAttached": v.MediaAttached, "setup": v.Setup, "sshReady": !v.ISO && v.Ready, "memoryMiB": v.MemoryMiB, "cpus": v.CPUs, "diskGiB": v.DiskGiB})
 		}
 		media := []object{}
 		for _, im := range state.Media {
+			if im.ID == cloud.NetKVMID {
+				continue
+			}
 			media = append(media, object{"id": im.ID, "arch": im.Arch, "windows": im.Windows})
 		}
 		images := []object{}
@@ -211,7 +270,27 @@ func serveMCP(args []string, reader io.Reader, writer io.Writer) error {
 		response := object{"jsonrpc": "2.0", "id": msg.ID}
 		switch msg.Method {
 		case "initialize":
-			response["result"] = object{"protocolVersion": "2025-06-18", "capabilities": object{"tools": object{}}, "serverInfo": object{"name": "meadowvm", "version": cloud.Version}}
+			var init struct {
+				Version string `json:"protocolVersion"`
+			}
+			_ = json.Unmarshal(msg.Params, &init)
+			switch init.Version {
+			case "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25":
+			default:
+				init.Version = "2025-06-18"
+			}
+			if scope.client != "" {
+				if c, err := connect(); err == nil {
+					var st struct {
+						CSRF string `json:"csrf"`
+					}
+					if c.request("GET", "/api/state", nil, &st) == nil {
+						c.csrf = st.CSRF
+						_ = c.request("POST", "/api/agents/event", object{"client": scope.client, "tool": "initialize"}, nil)
+					}
+				}
+			}
+			response["result"] = object{"protocolVersion": init.Version, "capabilities": object{"tools": object{}}, "serverInfo": object{"name": "meadowvm", "version": cloud.Version}}
 		case "ping":
 			response["result"] = object{}
 		case "tools/list":

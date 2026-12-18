@@ -55,7 +55,7 @@ function fixture() {
     if (!url.startsWith('/api/')) {
       const name = url === '/' ? 'index.html' : url.slice(1);
       if (name === 'viewer.js') return route.fulfill({ path: path.join(__dirname, 'fake-desktop.js') });
-      assert.ok(['index.html', 'app.js', 'style.css', 'mark.svg', 'meadow.js', 'meadow.css'].includes(name));
+      assert.ok(['index.html', 'app.js', 'style.css', 'mark.svg', 'meadow.js', 'meadow.css', 'agents.js', 'agents.css'].includes(name));
       return route.fulfill({
         path: path.join(root, name),
         headers: {
@@ -73,6 +73,7 @@ function fixture() {
     assert.equal(req.headers().authorization, 'Bearer test-access');
     if (flags.expire) return route.fulfill({ status: 401, json: { error: 'test: expired' } });
     if (method === 'GET') {
+      if (url === '/api/agents') return route.fulfill({ json: { clients: [], proposals: [] } });
       if (url === '/api/macos') {
         if (flags.native) return route.fulfill({ json: { available: true, installed: false, running: false } });
         return route.fulfill({ json: { available: false, reason: '仅支持预装原生组件的 Apple 芯片 Mac。' } });
@@ -135,6 +136,9 @@ function fixture() {
       case 'POST /api/macos/open':
         assert.ok(flags.native);
         break;
+      case 'POST /api/windows-driver':
+        state.media.push({id: 'iso-59aeb6a680cb7ffc', name:'NetKVM.iso', arch:'arm64', windows:false, size:581632});
+        break;
       case 'POST /api/secure-boot':
         host.secureBootPreparing = true;
         host.secureBootError = '';
@@ -185,6 +189,7 @@ function fixture() {
           assert.deepEqual(data, {
             name: 'cloud-1',
             imageId: 'iso-win',
+            useNetKVM: true,
             desktop: true,
             cpus: 4,
             memoryMiB: 8192,
@@ -246,6 +251,13 @@ function fixture() {
         break;
       case 'PATCH /api/instances/v-1':
         assert.equal(v.status, 'stopped');
+        if (v.windows) {
+          assert.equal(data.windowsNIC, 'virtio');
+          assert.equal(data.driverImageId, 'iso-driver');
+          assert.equal(data.network, 'isolated');
+          Object.assign(v, data);
+          break;
+        }
         assert.deepEqual(data, {
           cpus: 2,
           memoryMiB: 2048,
@@ -734,6 +746,10 @@ async function test(browser) {
     state.host.secureBootProblem = '';
     state.host.secureBootPreparing = false;
     await sync();
+    await action('prepare-driver');
+    await submit();
+    await page.getByText(/VirtIO 驱动盘已就绪/).waitFor();
+    assert.equal(await page.locator('[data-action=create][data-id=iso-59aeb6a680cb7ffc]').count(),0);
     await get('.media-row [data-action=create]:enabled').waitFor();
     await click('.media-row [data-action=create]');
     assert.ok(await get('input[name=desktop]').isChecked());
@@ -742,6 +758,7 @@ async function test(browser) {
     assert.equal(await get('[name=cpus]').getAttribute('min'), '2');
     assert.equal(await get('[name=diskGiB]').getAttribute('min'), '64');
     assert.match(await get('dialog').innerText(), /兼容模式.*软件模拟/);
+    assert.ok(await get('input[name=useNetKVM]').isChecked());
     await shot('install-windows');
     await submit();
     await get('.windows-boot').waitFor();
@@ -787,6 +804,23 @@ async function test(browser) {
     await page.getByText('已配置安全启动固件', { exact: true }).waitFor();
     assert.equal(await page.locator('[data-action=backup]').count(), 0);
     await guarded('stop', /关机/);
+    state.media.push({id:'iso-driver',name:'drivers.iso',arch:'arm64',windows:false});
+    await sync();
+    await action('configure');
+    assert.equal(await get('[name=windowsNIC]').inputValue(), 'e1000e');
+    await get('[name=windowsNIC]').selectOption('virtio');
+    await get('[name=driverImageId]').selectOption('iso-driver');
+    await shot('windows-network');
+    await submit();
+    await page.getByText(/网卡 · VirtIO/).waitFor();
+    await nav('images');
+    assert.ok(await get('[data-action=delete-media][data-id=iso-driver]').isDisabled());
+    await nav('home');
+    await click('main .identity');
+    await tab('overview');
+    state.instances[0].driverImageId = '';
+    state.media.pop();
+    await sync();
     await guarded('eject', /无法.*重新挂载/);
     await get('.game-payload input[type=file]').setInputFiles({
       name: 'build.zip',
@@ -799,6 +833,7 @@ async function test(browser) {
     assert.equal(await page.locator('[data-action=pick-payload]').count(), 0);
     await shot('payload');
     await guarded('remove-payload', /卸载测试光盘/);
+    state.media = state.media.filter(m=>m.id!=='iso-59aeb6a680cb7ffc');
     await nav('images');
     await guarded('delete-media', /ISO 副本/);
     await nav('home');

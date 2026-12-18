@@ -32,6 +32,13 @@ struct GuestConfiguration {
 
     static func machine(_ item: GuestRecord, store: GuestStore, installing: Bool) throws -> VZVirtualMachine
     {
+        let config = try configuration(item, store: store, installing: installing)
+        return VZVirtualMachine(configuration: config, queue: .main)
+    }
+
+    static func configuration(_ item: GuestRecord, store: GuestStore, installing: Bool) throws
+        -> VZVirtualMachineConfiguration
+    {
         guard let identifier = VZMacMachineIdentifier(dataRepresentation: item.identifier),
             let model = VZMacHardwareModel(dataRepresentation: item.hardware), model.isSupported
         else {
@@ -74,7 +81,7 @@ struct GuestConfiguration {
             config.networkDevices = [adapter]
         }
         try config.validate()
-        return VZVirtualMachine(configuration: config, queue: .main)
+        return config
     }
 }
 

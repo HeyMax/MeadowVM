@@ -9,12 +9,19 @@
   <link rel="icon" href="/mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/style.css">
   <link rel="stylesheet" href="/meadow.css">
+  <link rel="stylesheet" href="/agents.css">
   <script defer src="/viewer.js"></script>
   <script defer src="/app.js"></script>
   <script defer src="/meadow.js"></script>
+  <script defer src="/agents.js"></script>
 </head>
 <body>
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+  <symbol id="i-agents" viewBox="0 0 24 24"><path d="M13 5l6 6M7 10l7 7M4 20l4-4M14 2l-4 4a6 6 0 1 0 8 8l4-4M14 5l3-3m2 8 3-3"/></symbol>
+  <symbol id="i-agent-codex" viewBox="0 0 24 24"><path d="m5 7 5 5-5 5m7 0h7" stroke-width="2.25"/></symbol>
+  <symbol id="i-agent-deepseek" viewBox="0 0 24 24"><path d="M3 10c3-4 6-4 9 0s6 4 9 0M3 15c3-4 6-4 9 0s6 4 9 0M4 6c2-2 5-2 7 0" stroke-width="2"/></symbol>
+  <symbol id="i-agent-antigravity" viewBox="0 0 24 24"><path d="M3 18C8 17 8 6 12 6s4 11 9 12M8.5 16c1-.3 2-2.5 3.5-2.5s2.5 2.2 3.5 2.5" stroke-width="2.3"/></symbol>
+  <symbol id="i-agent-claude" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M5.6 5.6l12.8 12.8m0-12.8L5.6 18.4M8.6 3.7l6.8 16.6M3.7 15.4l16.6-6.8M3.7 8.6l16.6 6.8M8.6 20.3l6.8-16.6" stroke-width="1.9"/></symbol>
   <symbol id="i-meadow" viewBox="0 0 24 24"><path d="M4 18C1 11 5 4 17 4c0 9-2.4 14-9 14M4 21c3-6 5-8 8-11"/><path d="m19.4 12.3.9 2.8 2.5 1-2.5.9-.9 2.7-1-2.7-2.5-.9 2.5-1Z" stroke-width="1.4" fill="currentColor"/></symbol>
   <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7" stroke-width="2.2"/></symbol>
   <symbol id="i-write" viewBox="0 0 24 24"><path d="M11 4H6a3 3 0 0 0-3 3v11a3 3 0 0 0 3 3h11a3 3 0 0 0 3-3v-5M9 15l1-4 8-8a2.1 2.1 0 0 1 3 3l-8 8-4 1Z"/></symbol>
@@ -68,6 +75,7 @@
       <a href="#volumes"><svg class="icon"><use href="#i-disk"/></svg>云盘</a>
       <a href="#backups"><svg class="icon"><use href="#i-archive"/></svg>备份</a>
       <a href="#images"><svg class="icon"><use href="#i-image"/></svg>镜像库</a>
+      <a href="#agents" id="nav-agents"><svg class="icon"><use href="#i-agents"/></svg>Agent 接入<span id="agent-count" hidden></span></a>
       <a href="#host"><svg class="icon"><use href="#i-server"/></svg>宿主机</a>
       <a href="#events"><svg class="icon"><use href="#i-clock"/></svg>事件日志</a>
     </nav>
@@ -99,6 +107,7 @@
         <button type="button" id="ask-meadow" aria-expanded="false" aria-controls="meadow" disabled><svg class="icon" aria-hidden="true"><use href="#i-meadow"/></svg>问 Meadow</button>
       </div>
     </header>
+    <div id="agent-alert" role="status" aria-live="polite" hidden></div>
     <div id="notice" role="status" hidden></div>
     <main id="main" tabindex="-1"><div class="waiting">正在连接本机…</div></main>
   </div>

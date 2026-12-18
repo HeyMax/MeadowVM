@@ -42,7 +42,12 @@ func TestWindowsPEBoot(t *testing.T) {
 		t.Fatal("Microsoft ISO checksum mismatch")
 	}
 	t.Logf("verified %d bytes sha256=%s", size, digest)
-	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Minute)
+	timeout := 6 * time.Minute
+	hardware := os.Getenv("MEADOWVM_WINPE_HARDWARE") == "1" && os.Getenv("MEADOWVM_WINDOWS_SECURE") == "1"
+	if hardware {
+		timeout = 20 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	s := testSpec(t)
 	s.CPUs = 2
@@ -53,6 +58,24 @@ func TestWindowsPEBoot(t *testing.T) {
 	s.Desktop = true
 	s.ISO = path
 	s.Seed = ""
+	if hardware {
+		s.Payload = fixtureDisc(t, s.Dir)
+		if driver := os.Getenv("MEADOWVM_WINDOWS_TEST_DRIVERS"); driver != "" {
+			if err := regular(driver); err != nil {
+				t.Fatal(err)
+			}
+			st, err := os.Stat(driver)
+			if err != nil || st.Size() != 581632 {
+				t.Fatal("unexpected driver media size")
+			}
+			data, err := os.ReadFile(driver)
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(data)) != "59aeb6a680cb7ffce6319aa76f0379cf57870b6f7b99695aa179f5fd46f5b5e3" {
+				t.Fatal("unverified driver ISO")
+			}
+			s.DriverISO = driver
+			s.WindowsNIC = "virtio"
+		}
+	}
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -61,6 +84,9 @@ func TestWindowsPEBoot(t *testing.T) {
 	listener.Close()
 	if err = NewSystemDisk(ctx, s); err != nil {
 		t.Fatal(err)
+	}
+	if hardware {
+		verifyDisposableDisk(t, ctx, s)
 	}
 	if err = Start(ctx, s); err != nil {
 		t.Fatal(err)
@@ -92,6 +118,9 @@ func TestWindowsPEBoot(t *testing.T) {
 	if err = monitor.execute("query-tpm", &tpms); err != nil {
 		t.Error(err)
 	}
+	if hardware {
+		verifyOnlyTarget(t, monitor, s.DriverISO != "")
+	}
 	monitor.Close()
 	t.Logf("pointing devices: %+v, TPM devices: %+v", mice, tpms)
 	if err = privateDir(".local"); err != nil {
@@ -118,6 +147,10 @@ func TestWindowsPEBoot(t *testing.T) {
 			// One printable key at the firmware boot-from-media countdown.
 			// No Enter, mouse click, installation or EULA action.
 			readDesktop(t, addr, "x")
+		}
+		if hardware && sec >= 30 {
+			reviewHardware(t, ctx, s, out)
+			return
 		}
 		if s.SecureBoot && os.Getenv("MEADOWVM_WINPE_INSPECT") == "1" && sec >= 30 {
 			if _, err := os.Stat(filepath.Join(out, "inspect")); err == nil {

@@ -98,6 +98,9 @@ func (m *Manager) load() error {
 		if e = json.Unmarshal(b, &v); e != nil || v.ID != d.Name() || m.validate(v.Request) != nil || v.ISO != mediaID.MatchString(v.ImageID) || (v.ISO && !v.Desktop) || (!v.ISO && (v.Windows || v.MediaAttached)) || v.SSHPort < 1024 || v.SSHPort > 65535 {
 			return fmt.Errorf("实例 %s 元数据无效，已停止加载以保留磁盘", d.Name())
 		}
+		if err := validateDeviceIDs(v); err != nil {
+			return fmt.Errorf("实例 %s 设备配置无效: %w", v.ID, err)
+		}
 		if v.Network == "" {
 			v.Network = "isolated"
 		}
