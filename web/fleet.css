@@ -107,3 +107,84 @@
   .create-network small { text-wrap: pretty; }
   #remote-context { font-size: 12px; }
 }
+
+/* Host placement and transfers. */
+.dispatch-tools {
+  display: grid;
+  grid-template-columns: repeat(3,minmax(0,1fr));
+  gap: 9px;
+}
+.dispatch-tool {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  border: 1px solid var(--line);
+  padding: 14px;
+  border-radius: 13px;
+  text-align: left;
+  background: var(--soft);
+  min-width: 0;
+}
+.dispatch-tool:not(:disabled):hover {
+  background: var(--shade);
+  border-color: var(--strong);
+}
+.dispatch-tool .icon { color: var(--accent); }
+.dispatch-tool .muted, .dispatch-job .muted, .dispatch-error, .dispatch-expiry { font-size: 12px; }
+.dispatch-error { color: var(--red); }
+.dispatch-jobs {
+  padding: 15px 18px;
+  border-block: 1px solid var(--line);
+  display: grid;
+  gap: 10px;
+}
+.dispatch-jobs h3, .dispatch-job .row-title strong { font-size: 14px; }
+.dispatch-jobs .text-link { font-size: 13px; justify-self: start; }
+.dispatch-job .row-title { flex: 1 1 220px; overflow-wrap: anywhere; }
+.dispatch-job + .dispatch-job { border-top: 1px solid var(--line); padding-top: 10px; }
+.dispatch-job .status { font-size: 12px; }
+.dispatch-job[data-status=running] .status { color: var(--accent); }
+.dispatch-job[data-status=failed] .status { color: var(--red); }
+.dispatch-guide { overflow-wrap: anywhere; }
+.dispatch-guide p { margin: 0; font-size: 13px; }
+.dispatch-guide fieldset { min-width: 0; margin: 0; padding: 0; border: none; }
+.dispatch-guide .field-help { margin-top: -5px; }
+.dispatch-guide .row-title strong { font-size: 14px; }
+.dispatch-guide .note { padding: 11px 13px; }
+.dispatch-options { display: grid; gap: 8px; max-height: min(43dvh,380px); overflow-y: auto; }
+.dispatch-options legend { padding: 0; margin-bottom: 8px; font-weight: 550; }
+.dispatch-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 11px 14px;
+  cursor: pointer;
+}
+.dispatch-option:has(input:checked) {
+  background: color-mix(in srgb,var(--accent) 7%,var(--paper));
+  border-color: var(--accent);
+}
+.dispatch-option:has(input:disabled) { cursor: default; color: var(--muted); }
+.dispatch-option input { width: 16px; height: 16px; flex: none; margin: 0; padding: 0; accent-color: var(--accent); }
+.dispatch-option input:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.dispatch-pick {
+  border-radius: 6px;
+  padding: 1px 7px;
+  color: var(--accent);
+  background: color-mix(in srgb,var(--accent) 10%,var(--paper));
+  font-size: 12px;
+  font-weight: 550;
+}
+.dispatch-recap { display: grid; gap: 5px; }
+.dispatch-expiry { color: var(--muted); }
+[data-action=dispatch-back] { margin-right: auto; font-size: 13px; gap: 3px; }
+@media (max-width: 760px) {
+  .dispatch-tools { grid-template-columns: 1fr; gap: 7px; }
+  .dispatch-tool { padding: 11px 13px; }
+  .dispatch-tool .row-title { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 0 12px; }
+  .dispatch-jobs { padding: 13px 2px; }
+  .dispatch-option { padding: 10px; gap: 9px; }
+  dialog:has(.dispatch-guide) .modal-foot { flex-wrap: wrap; }
+}

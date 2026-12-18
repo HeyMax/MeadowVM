@@ -8,7 +8,7 @@
 node web/tests/console.cjs
 # 只运行批量操作场景
 MEADOWVM_ONLY_BATCH=1 node web/tests/console.cjs
-# 只检查联网启动和多宿主机管理
+# 只检查联网启动、多宿主机管理和跨主机任务
 MEADOWVM_ONLY_FLEET=1 node web/tests/console.cjs
 node web/tests/meadow.cjs
 node web/tests/agents.cjs
@@ -41,6 +41,7 @@ NODE_PATH="$tools_dir/node_modules" MEADOWVM_UI_SCREENSHOTS=.local/ui-smoke node
 - 关机后修改 vCPU 和内存、NAT 风险确认、本机 TCP 映射数量与重复端口校验、SSH 页网络信息同步。
 - 检查快速创建、Linux 桌面、命令行和 Windows 安装时的 NAT 默认值，选择隔离后切换用途、刷新和重试仍保留选择。已有隔离主机按普通启动保持原配置，联网启动单独确认，检查取消、并发状态变化及单机范围。
 - 在「宿主机」检查列表异常与重试、地址及用户校验、SSH 模拟失败、登记后重载、待检查状态、手动刷新、离线提示、资源和云主机概况、取消纳管。新标签页由浏览器上下文统一拦截，验证控制台及桌面链接、无效链接阻止、无 opener、远端身份提示和禁止从远端继续纳管。此过程不运行 SSH，不连接远端。
+- 跨主机任务只在本机控制台显示。检查预览前无远端请求、本机推荐、手动改选远端、最低规格、不可用原因、已校验镜像同步、冷迁移排除项与 SSH 私钥确认。模拟返回错误目标、过期、双击、刷新页面、任务查询失败与恢复，检查错误不会自动重发。所有镜像、云主机和任务都来自内存模拟。
 - 创建备份、原机存在或同名时阻止还原、还原及删除的二次确认、还原后显示隔离网络和空映射。
 - 镜像下载进度、搜索过滤、事件列表、宿主环境告警、浅色和深色主题、移动布局和超长命令换行。
 - 镜像版本搜索、缓存删除确认、引用阻止、最低配置、已停用版本禁建、QCOW2 大小检查和文件导入、重新校验、macOS 面板入口、Windows 固件准备、重试和旧机提醒。
@@ -51,7 +52,7 @@ NODE_PATH="$tools_dir/node_modules" MEADOWVM_UI_SCREENSHOTS=.local/ui-smoke node
 - 游戏 ZIP 挂载和移除，已挂载时不显示覆盖入口。
 - Agent 接入页的四个客户端、命令和配置复制、握手与调用记录、全局提醒、过期和被替换的方案、重复点击、跨页冲突、任务成功或失败、后台标签暂停、登出清理及图形桌面焦点保护。`agents.cjs` 只使用模拟客户端记录和剪贴板，不能据此认定第三方客户端已经连通。
 
-脚本会输出实际工具版本。默认依次执行多宿主机与联网、控制台、批量操作三个场景，分别输出以 `PASS local default/online start`、`PASS 53 writes, including 11 deletes` 和 `PASS batch selection` 开头的验收结果。测试中的 503、409 和 401 由模拟接口主动返回。
+脚本会输出实际工具版本。默认依次执行跨主机任务、多宿主机与联网、控制台、批量操作四个场景，分别输出以 `PASS placement`、`PASS local default/online start`、`PASS 53 writes, including 11 deletes` 和 `PASS batch selection` 开头的验收结果。测试中的 503、409 和 401 由模拟接口主动返回。
 
 浏览器拦截器只在测试中用 `fake-desktop.js` 代替图形传输组件。它会绘制带有 UI TEST 字样的画面，用于检查挂载节点、全屏和会话生命周期，不包含真实桌面数据。
 

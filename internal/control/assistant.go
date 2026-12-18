@@ -81,6 +81,9 @@ func (a *API) importImage(w http.ResponseWriter, r *http.Request) {
 	send(w, 200, map[string]bool{"ok": true})
 }
 func (a *API) Close() {
+	if a.dispatch != nil {
+		a.dispatch.Close()
+	}
 	if a.fleet != nil {
 		a.fleet.Close()
 	}

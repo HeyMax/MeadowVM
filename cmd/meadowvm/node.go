@@ -1,9 +1,16 @@
 package main
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"meadowvm/internal/dispatch"
 	"net"
+	"net/http"
+	"os"
 	"strconv"
+	"time"
 
 	"meadowvm/internal/cloud"
 	"meadowvm/internal/fleet"
@@ -12,8 +19,8 @@ import (
 // node is a fixed SSH helper, not an HTTP listener. Never print the admin
 // secret, CSRF token, personal SSH commands, file paths, or guest console data.
 func node(c *client, args []string) error {
-	if len(args) != 1 || (args[0] != "info" && args[0] != "open") {
-		return errors.New("meadowvm node info | open")
+	if len(args) != 1 || (args[0] != "info" && args[0] != "open" && args[0] != "receive") {
+		return errors.New("meadowvm node info | open | receive")
 	}
 	id, err := fleet.NodeID(dir)
 	if err != nil {
@@ -23,13 +30,11 @@ func node(c *client, args []string) error {
 	if err = c.request("GET", "/api/state", nil, &s); err != nil {
 		return err
 	}
-	h := s.Host
-	out := fleet.NodeReply{NodeID: id, Protocol: fleet.Protocol, Inventory: fleet.Inventory{
-		Version: h.Version, Arch: h.Arch, OS: h.OS, Accelerator: h.Accelerator, CPUs: h.CPUs, MemoryMiB: h.MemoryMiB, FreeDiskGiB: h.FreeDiskGiB, Instances: []fleet.Guest{},
-	}}
-	for _, v := range s.Instances {
-		out.Inventory.Instances = append(out.Inventory.Instances, fleet.Guest{ID: v.ID, Name: v.Name, Status: v.Status, CPUs: v.CPUs, MemoryMiB: v.MemoryMiB, DiskGiB: v.DiskGiB, Network: v.Network, Desktop: v.Desktop})
+	if args[0] == "receive" {
+		c.csrf = s.CSRF
+		return receive(c, id)
 	}
+	out := fleet.NodeReply{NodeID: id, Protocol: fleet.Protocol, Inventory: dispatch.Inventory(s)}
 	if args[0] == "open" {
 		_, p, e := net.SplitHostPort(c.Host)
 		if e != nil {
@@ -47,4 +52,30 @@ func node(c *client, args []string) error {
 	}
 	printJSON(out)
 	return nil
+}
+
+// receive is only invoked as a fixed SSH command. Stream to the private
+// control socket with bounded replies. Do not print guest data or CLI errors.
+func receive(c *client, nodeID string) error {
+	if _, err := fmt.Fprintln(os.Stdout, "meadowvm/1 "+nodeID); err != nil {
+		return err
+	}
+	req, err := http.NewRequest("POST", "http://"+c.Host+"/internal/receive", os.Stdin)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/octet-stream")
+	req.Header.Set("Authorization", "Bearer "+c.Key)
+	req.Header.Set("X-MeadowVM-CSRF", c.csrf)
+	c.h.Timeout = 2 * time.Hour
+	res, err := c.h.Do(req)
+	if err != nil {
+		return errors.New("接收连接中断")
+	}
+	defer res.Body.Close()
+	var reply fleet.Receipt
+	if res.StatusCode != 200 || json.NewDecoder(io.LimitReader(res.Body, 1024)).Decode(&reply) != nil {
+		return errors.New("未收到有效的操作结果")
+	}
+	return json.NewEncoder(os.Stdout).Encode(reply)
 }

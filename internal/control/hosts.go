@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"strings"
 
+	"meadowvm/internal/dispatch"
 	"meadowvm/internal/fleet"
 )
 
@@ -12,6 +13,7 @@ func (a *API) EnableFleet(dir string) error {
 	reg, err := fleet.New(dir, fleet.SSH{})
 	if err == nil {
 		a.fleet = reg
+		a.dispatch = dispatch.New(a.Cloud, reg)
 	}
 	return err
 }

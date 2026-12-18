@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"meadowvm/internal/cloud"
+	"meadowvm/internal/dispatch"
 	"meadowvm/internal/fleet"
 	"meadowvm/internal/meadow"
 	"meadowvm/internal/vm"
@@ -21,6 +22,7 @@ import (
 )
 
 type API struct {
+	dispatch          *dispatch.Service
 	fleet             *fleet.Registry
 	batches           *batchService
 	agents            agentHub
@@ -109,6 +111,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := r.URL.Path
+	if p == "/internal/receive" {
+		a.receive(w, r)
+		return
+	}
 	if strings.HasPrefix(p, "/api/desktop/") {
 		a.desktop(w, r)
 		return
@@ -192,6 +198,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case p == "/api/dispatch" || strings.HasPrefix(p, "/api/dispatch/"):
+		if admin || r.Header.Get("X-MeadowVM-Remote") != "" {
+			fail(w, 403, "请从本机控制台操作")
+			return
+		}
+		a.dispatchRoutes(w, r, ownerKey(bearer))
+		return
 	case p == "/api/hosts" || strings.HasPrefix(p, "/api/hosts/"):
 		a.hosts(w, r, admin)
 		return

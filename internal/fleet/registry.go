@@ -49,15 +49,25 @@ type Guest struct {
 	Network   string `json:"network"`
 	Desktop   bool   `json:"desktop"`
 }
+type BaseImage struct {
+	ID           string `json:"id"`
+	SHA256       string `json:"sha256"`
+	Status       string `json:"status"`
+	MinDiskGiB   int    `json:"minDiskGiB"`
+	MinMemoryMiB int    `json:"minMemoryMiB"`
+}
 type Inventory struct {
-	Version     string  `json:"version"`
-	Arch        string  `json:"arch"`
-	OS          string  `json:"os"`
-	Accelerator string  `json:"accelerator"`
-	CPUs        int     `json:"cpus"`
-	MemoryMiB   int     `json:"memoryMiB"`
-	FreeDiskGiB int     `json:"freeDiskGiB"`
-	Instances   []Guest `json:"instances"`
+	Dispatch    int         `json:"dispatch,omitempty"`
+	Unavailable bool        `json:"unavailable,omitempty"`
+	Images      []BaseImage `json:"images,omitempty"`
+	Version     string      `json:"version"`
+	Arch        string      `json:"arch"`
+	OS          string      `json:"os"`
+	Accelerator string      `json:"accelerator"`
+	CPUs        int         `json:"cpus"`
+	MemoryMiB   int         `json:"memoryMiB"`
+	FreeDiskGiB int         `json:"freeDiskGiB"`
+	Instances   []Guest     `json:"instances"`
 }
 type Host struct {
 	Target
@@ -95,6 +105,7 @@ type Registry struct {
 	gates     map[string]*gateway
 	closed    bool
 	limit     chan struct{}
+	transfers map[string]context.CancelFunc
 }
 
 func token() string {
@@ -149,7 +160,7 @@ func New(dir string, c Connector) (*Registry, error) {
 	if err != nil {
 		return nil, err
 	}
-	r := &Registry{dir: dir, self: id, transport: c, hosts: map[string]record{}, cache: map[string]Host{}, gates: map[string]*gateway{}, limit: make(chan struct{}, 4)}
+	r := &Registry{dir: dir, self: id, transport: c, hosts: map[string]record{}, cache: map[string]Host{}, gates: map[string]*gateway{}, limit: make(chan struct{}, 4), transfers: map[string]context.CancelFunc{}}
 	data, e := readPrivate(filepath.Join(dir, "hosts.json"))
 	if os.IsNotExist(e) {
 		return r, nil
@@ -327,6 +338,9 @@ func (r *Registry) probe(ctx context.Context, id string, open bool) (Host, NodeR
 		return Host{}, NodeReply{}, ErrUnknown
 	}
 	if e != nil {
+		if errors.Is(e, ErrIdentity) && r.transfers[id] != nil {
+			r.transfers[id]()
+		}
 		r.closeGate(id)
 		n = NodeReply{}
 	}
@@ -348,6 +362,9 @@ func (r *Registry) Remove(id string) error {
 	if e := r.save(nil, id); e != nil {
 		return errors.New("无法更新本机宿主机列表")
 	}
+	if stop := r.transfers[id]; stop != nil {
+		stop()
+	}
 	delete(r.hosts, id)
 	delete(r.cache, id)
 	r.closeGate(id)
@@ -357,6 +374,9 @@ func (r *Registry) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.closed = true
+	for _, stop := range r.transfers {
+		stop()
+	}
 	for id := range r.gates {
 		r.closeGate(id)
 	}

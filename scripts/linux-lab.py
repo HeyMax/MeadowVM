@@ -3,8 +3,10 @@
 
 Run via .github/workflows/linux-lab.yml. Requires an already-built CLI, a
 pre-verified Alpine amd64 image, an OpenSSH server executable and private PID,
-network and mount namespaces. The separate opt-in HTTPS probe uses normal runner egress to verify a public checksum. Both
-controllers, sshd and the synthetic guest HTTP target bind only to loopback.
+network and mount namespaces. The separate opt-in HTTPS probe uses normal
+runner egress to verify a public checksum. Both controllers, sshd and the
+synthetic guest HTTP target bind only to loopback. The peer starts without
+an image, and the source of a cold copy remains off until both are deleted.
 """
 import argparse
 import base64
@@ -39,6 +41,7 @@ GATEWAY = "10.0.2.2"  # Only reachable from the guest, via QEMU user networking.
 ALLOW = "MEADOWVM_DISPOSABLE_LINUX_LAB"
 SSH_USER = "mvssh"
 REMOTE_ROOT = Path("/tmp/mvssh")
+DISPATCH = "/api/dispatch"
 
 
 class Failure(Exception):
@@ -93,6 +96,12 @@ def copy_verified(source, dest):
             out.write(chunk)
     check(digest.hexdigest() == IMAGE_SHA, "unexpected Alpine SHA-256")
     dest.chmod(0o444)
+
+
+def sha256(path):
+    check(path.is_file() and not path.is_symlink(), "expected a regular lab file")
+    with path.open("rb") as data:
+        return hashlib.file_digest(data, "sha256").hexdigest()
 
 
 def listeners(port):
@@ -255,11 +264,14 @@ class Lab:
             headers["Authorization"] = "Bearer " + self.token
             if method != "GET":
                 headers["X-MeadowVM-CSRF"] = self.csrf
-        c = http.client.HTTPConnection(LOOPBACK, self.port, timeout=15)
+        timeout = 45 if path == DISPATCH + "/preview" else 15
+        c = http.client.HTTPConnection(LOOPBACK, self.port, timeout=timeout)
         try:
             c.request(method, path, body=None if data is None else json.dumps(data).encode(), headers=headers)
             r = c.getresponse()
             section = path.split("/")[2]
+            if path.startswith(DISPATCH + "/"):
+                section += "/" + path.split("/")[3]
             check(r.status == expect, f"{method} {section}: expected {expect}, received {r.status}")
             body = r.read(2 * 1024 * 1024)
             return json.loads(body) if r.status < 400 else None
@@ -389,11 +401,15 @@ class Lab:
         check(persisted == final, "lost batch result on refresh")
         ok(f"batch {operation}: succeeded={len(targets)-len(skipped)} skipped={len(skipped)}; duplicate blocked")
 
-    def start(self, image):
+    def catalog_entry(self):
+        return next(item for item in self.state()["images"] if item["id"] == IMAGE_ID)
+
+    def start(self, image=None):
         (self.root / "owner").write_text(self.marker)
         directory = self.home / "images"
         directory.mkdir(mode=0o700, parents=True)
-        copy_verified(image, directory / IMAGE_NAME)
+        if image is not None:
+            copy_verified(image, directory / IMAGE_NAME)
         accel = accelerator(self.env)
         self.env["MEADOWVM_ACCEL"] = accel
         self.server = subprocess.Popen([self.binary, "serve"], cwd=self.root, env=self.env,
@@ -404,9 +420,13 @@ class Lab:
         empty = self.state()
         check(not empty["instances"] and empty["host"]["accelerator"] == accel, "unexpected initial state")
         check(empty["host"]["freeDiskGiB"] >= 2, "insufficient temporary storage")
-        until(lambda: any(x["id"] == IMAGE_ID and x["status"] == "ready" for x in self.state()["images"]),
-              "offline image verification", 20)
-        ok(f"empty Linux runner, one-time browser session, pinned image, {accel.upper()}")
+        if image is None:
+            check(not self.catalog_entry().get("cached") and not (directory / IMAGE_NAME).exists(),
+                  "SSH peer must start with an empty image cache")
+            ok(f"SSH peer, one-time browser session, empty image cache, {accel.upper()}")
+        else:
+            until(lambda: self.catalog_entry()["status"] == "ready", "offline image verification", 20)
+            ok(f"empty Linux runner, one-time browser session, pinned image, {accel.upper()}")
 
     def desktop(self, key):
         # Read QEMU's RFB greeting through an actual browser-style WebSocket
@@ -436,7 +456,109 @@ class Lab:
                     banner += fragment
                 check(banner == b"RFB 003.008\n", "remote desktop RFB greeting")
 
-    def fleet(self, remote, ssh_port, local_id):
+    def dispatch(self, host, kind, expected_cache=None, **params):
+        print("CHECK", kind, "dispatch preview and SSH confirmation", flush=True)
+        if kind != "create":
+            params["hostId"] = host
+        plan = self.request("POST", DISPATCH + "/preview", {"kind": kind, **params})
+        candidates = {c["hostId"]: c for c in plan["candidates"]}
+        check(plan["kind"] == kind and plan["id"] and plan["expiresAt"]
+              and len(candidates) == len(plan["candidates"]) and host in candidates
+              and candidates[host]["eligible"] and candidates[host]["arch"] == "amd64",
+              kind + " preview missing eligible SSH peer")
+        if expected_cache is not None:
+            check(candidates[host]["cached"] is expected_cache, "image preview reported wrong target cache")
+        if kind == "create":
+            # The two controllers see identical hardware, but only the local
+            # one has a running guest. The idle peer should rank first.
+            check(set(candidates) == {"local", host} and plan["recommended"] == host
+                  and plan["candidates"][0]["hostId"] == host
+                  and candidates[host]["availableMiB"] > candidates["local"]["availableMiB"],
+                  "placement did not prefer the idle SSH peer")
+            check(all(c["eligible"] and c["cached"] and c["availableMiB"] >= params["request"]["memoryMiB"]
+                      and c["freeDiskGiB"] >= 2 for c in candidates.values()),
+                  "placement omitted capacity or verified image")
+
+        confirm = DISPATCH + "/confirm"
+        body = {"id": plan["id"], "hostId": host}
+        other = "0" * 32 if host != "0" * 32 else "1" * 32
+        self.request("POST", confirm, {**body, "hostId": other}, expect=409)
+        if kind == "create":
+            outsider = copy.copy(self)
+            outsider.login()
+            check(not outsider.request("GET", DISPATCH)["jobs"], "dispatch history leaked across sessions")
+            outsider.request("POST", confirm, body, expect=409)
+        job = self.request("POST", confirm, body, expect=202)
+        check(job["id"] and job["kind"] == kind and job["hostId"] == host,
+              kind + " confirmation changed destination")
+        self.request("POST", confirm, body, expect=409)
+
+        def completed():
+            matches = [j for j in self.request("GET", DISPATCH)["jobs"] if j["id"] == job["id"]]
+            check(len(matches) == 1, kind + " dispatch job missing or duplicated")
+            entry = matches[0]
+            check(entry["kind"] == kind and entry["hostId"] == host
+                  and entry["status"] in ("running", "succeeded"), kind + " SSH dispatch failed")
+            return entry if entry["status"] == "succeeded" else None
+
+        return until(completed, kind + " dispatch completion", 240)
+
+    def sync_image(self, remote, host):
+        image = remote.home / "images" / IMAGE_NAME
+        check(not image.exists() and not remote.catalog_entry().get("cached"), "SSH peer cache not cold")
+        job = self.dispatch(host, "image", expected_cache=False, imageId=IMAGE_ID)
+        until(lambda: remote.catalog_entry()["status"] == "ready", "peer image verification", 30)
+        check(job["bytes"] == IMAGE_BYTES and image.stat().st_size == IMAGE_BYTES
+              and not image.samefile(self.home / "images" / IMAGE_NAME) and sha256(image) == IMAGE_SHA,
+              "synced image size, independence or SHA-256")
+        saved = image.stat()
+        reused = self.dispatch(host, "image", expected_cache=True, imageId=IMAGE_ID)
+        check(reused["bytes"] == 0 and os.path.samestat(saved, image.stat())
+              and saved.st_mtime_ns == image.stat().st_mtime_ns and sha256(image) == IMAGE_SHA,
+              "cached image was rewritten")
+        ok("cold SSH image sync verified against pinned SHA-256; second sync reused cache")
+
+    def identity(self, key):
+        # Compare a per-run marker and the guest's own public SSH host key.
+        # Neither the marker nor the key is emitted to the Actions log.
+        value = self.cli("ssh", key, "set -e; cat ~/.lab-marker; doas -n cat /etc/ssh/ssh_host_ed25519_key.pub")
+        check(re.fullmatch(r"[a-f0-9]{32}\nssh-ed25519 [^\n]+", value), "missing guest marker or SSH host key")
+        return hashlib.sha256(value.encode()).digest()
+
+    def migrate(self, proxy, host, key, identity):
+        source = self.current(key)
+        check(source["status"] == "stopped" and source["network"] == "nat"
+              and not source.get("snapshots") and not source.get("payloadBytes") and not source.get("iso")
+              and not any(v["id"] == key for v in proxy.state()["instances"]), "invalid cold-copy fixture")
+        disk = self.home / "vms" / key / "system.qcow2"
+        original = sha256(disk)
+        job = self.dispatch(host, "migrate", instanceId=key)
+        check(job["instanceId"] == key and job["bytes"] > 0, "cold migration job identity or size")
+        proxy.ids.append(key)
+        target = proxy.current(key)
+        check(target["status"] == "stopped" and target["standalone"] and target["network"] == "isolated"
+              and not target.get("ports") and not target.get("ready")
+              and target["sshPort"] != source["sshPort"] and not listeners(target["sshPort"])
+              and all(target[k] == source[k] for k in ("name", "id", "createdAt", "imageId", "cpus", "memoryMiB", "diskGiB"))
+              and not disk.samefile(proxy.home / "vms" / key / "system.qcow2"), "unsafe cold migration target")
+        self.stopped(key)
+        instance = "/api/instances/" + key
+        proxy.request("POST", instance + "/start", {}, 202)
+        proxy.boot(key)
+        check(proxy.identity(key) == identity, "migrated marker or SSH host identity changed")
+        proxy.target = self.target
+        proxy.probe(key, False)
+        check(self.current(key)["status"] == "stopped", "duplicate live copy")
+        proxy.request("POST", instance + "/stop", {}, 202)
+        proxy.stopped(key)
+        proxy.request("DELETE", instance, {}, 202)
+        proxy.ids.remove(key)
+        kept = self.current(key)
+        check(all(kept[k] == source[k] for k in ("status", "network", "sshPort", "id"))
+              and sha256(disk) == original and not listeners(target["sshPort"]), "source or cleanup mismatch")
+        ok("cold copy: same ID, marker and SSH identity; new port, isolation, unchanged stopped source disk")
+
+    def fleet(self, remote, ssh_port, local_id, source_id, identity):
         self.request("POST", f"/api/instances/{local_id}/start", {}, 202)
         local_boot = self.boot(local_id)
         before = {v["id"]: v["status"] for v in self.state()["instances"]}
@@ -463,18 +585,36 @@ class Lab:
         check(not remote.request("GET", path)["hosts"], "second-hop registration persisted")
         ok("SSH host registered; gateway one-time login and second-hop denial")
 
-        key = proxy.create("lab-remote", desktop=True)
+        proxy.request("GET", DISPATCH, expect=403)
+        proxy.request("POST", DISPATCH + "/preview", {"kind": "image", "hostId": host["id"],
+                                                       "imageId": IMAGE_ID}, expect=403)
+        proxy.request("POST", DISPATCH + "/confirm", {"id": "unused", "hostId": host["id"]}, expect=403)
+        self.sync_image(remote, host["id"])
+        request = {"name": "lab-remote", "imageId": IMAGE_ID, "cpus": 1, "memoryMiB": 768,
+                   "diskGiB": 3, "network": "nat", "desktop": True}
+        job = self.dispatch(host["id"], "create", request=request)
+        key = job["instanceId"]
+        check(re.fullmatch(r"v-[a-f0-9]{12}", key) and key not in self.ids, "invalid placement identity")
+        remote.ids.append(key)
+        placed = proxy.current(key)
+        check(all(placed[k] == v for k, v in request.items()), "placement specification changed")
+        proxy.request("POST", "/api/instances", request, expect=409)
         first = proxy.boot(key)
         check(first != local_boot and remote.current(key)["ready"], "wrong remote SSH guest")
         proxy.desktop(key)
         fresh = self.request("POST", entry + "/refresh", {})
         check(fresh["online"] and fresh["id"] == host["id"]
               and [v["id"] for v in fresh["instances"]] == [key], "refreshed remote inventory")
-        ok("gateway created remote guest; guest SSH, proxied WebSocket RFB and inventory verified")
+        ok("ranked local and SSH peer; remote creation, guest SSH, proxied WebSocket RFB and inventory")
         instance = "/api/instances/" + key
         proxy.request("POST", instance + "/stop", {}, 202)
         proxy.stopped(key)
         remote.stopped(key)
+        self.request("POST", DISPATCH + "/preview",
+                     {"kind": "migrate", "hostId": host["id"], "instanceId": local_id}, expect=409)
+        ok("running source rejected at migration preview")
+        self.migrate(proxy, host["id"], source_id, identity)
+        ok("unlisted host, duplicate, cross-session and nested dispatch rejected; job history session-scoped")
         proxy.request("POST", instance + "/start", {}, 202)
         second = proxy.boot(key)
         check(first != second, "remote guest did not reboot")
@@ -526,6 +666,8 @@ class Lab:
 
         self.batch("restart", [a, b])
         check(self.boot(a) != first and self.boot(b) != boot, "restart failed to change guest boot IDs")
+        self.cli("ssh", a, f"umask 077; echo {secrets.token_hex(16)} > ~/.lab-marker && sync")
+        identity = self.identity(a)
         self.batch("stop", [a, b])
         self.stopped(a)
         self.stopped(b)
@@ -551,7 +693,7 @@ class Lab:
         self.batch("stop", [a, b], skipped=[a])
         self.stopped(a)
         self.stopped(b)
-        self.fleet(remote, ssh_port, a)
+        self.fleet(remote, ssh_port, b, a, identity)
         for key in self.ids:
             self.request("DELETE", "/api/instances/" + key, {}, expect=202)
         check(not self.state()["instances"] and not listeners(extra), "lab guests still present")
@@ -652,14 +794,14 @@ def main():
         raise Failure("lab interrupted or timed out")
     for sig in [signal.SIGTERM, signal.SIGINT, signal.SIGALRM]:
         signal.signal(sig, stop)
-    signal.alarm(28 * 60)
+    signal.alarm(33 * 60)
     with tempfile.TemporaryDirectory(dir="/tmp", prefix="meadow-lab-") as directory:
         lab = Lab(Path(directory), args)
         REMOTE_ROOT.mkdir(mode=0o700)
         remote = Lab(REMOTE_ROOT, args, remote=True)
         daemon = None
         try:
-            remote.start(args.image)
+            remote.start()
             daemon, ssh_port = start_sshd(lab, remote, args.sshd)
             lab.start(args.image)
             lab.run(remote, ssh_port)

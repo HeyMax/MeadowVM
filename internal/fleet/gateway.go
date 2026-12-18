@@ -229,7 +229,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			_, _ = io.WriteString(w, `{"hosts":[],"remote":true}`)
 			return
 		}
-		if path == "/api/hosts" || strings.HasPrefix(path, "/api/hosts/") || path == "/api/ticket" || path == "/api/macos/open" || r.Header.Get("Upgrade") != "" {
+		if strings.HasPrefix(path, "/api/dispatch") || path == "/api/hosts" || strings.HasPrefix(path, "/api/hosts/") || path == "/api/ticket" || path == "/api/macos/open" || r.Header.Get("Upgrade") != "" {
 			gatewayError(w, 403, "远端控制台不能添加其他宿主机或在宿主机上打开本地窗口")
 			return
 		}

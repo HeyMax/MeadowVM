@@ -1,6 +1,6 @@
 'use strict';
 
-// The list is a local inventory. Only an explicit add, refresh or open may use SSH.
+// Inventory and job reads stay local. SSH requires an explicit user action.
 // Remote controllers must not be used as a second hop, even after navigation.
 globalThis.Fleet = (() => {
   const base = '/api/hosts';
@@ -10,6 +10,12 @@ globalThis.Fleet = (() => {
   const allowed = () => !loggedOut && connected && !remoteView && !state?.remote && !!state?.csrf;
   const hostPath = h => base + '/' + encoded(h.id);
   const destination = h => h.user + '@' + (h.address.includes(':') ? '[' + h.address + ']' : h.address) + ':' + h.port;
+  const dispatch = dispatchCenter({
+    local: () => inHost && allowed(),
+    peers: () => hosts || [],
+    action, destination,
+    open: host => run(host, 'open'),
+  });
 
   function context() {
     const banner = qs('#remote-context');
@@ -24,6 +30,7 @@ globalThis.Fleet = (() => {
       inHost = false;
       root = null;
     }
+    dispatch.sync();
   }
   function clear() {
     serial++;
@@ -32,6 +39,7 @@ globalThis.Fleet = (() => {
     loading = inHost = remoteView = false;
     issue = '';
     expanded.clear();
+    dispatch.clear();
     context();
   }
   function action(kind, label, glyph, fn, cls = 'btn compact') {
@@ -47,6 +55,7 @@ globalThis.Fleet = (() => {
     const request = ++serial;
     loading = true;
     issue = '';
+    dispatch.refresh();
     paint();
     try {
       const result = await api(base);
@@ -243,6 +252,7 @@ globalThis.Fleet = (() => {
     if (issue) root.append(div('line', span('inline-error', issue), action('retry', '重试', 'refresh', reload)));
     else if (!hosts) root.append(sub('正在读取本机记录…'));
     if (!hosts) return;
+    root.append(...dispatch.panels());
     if (!hosts.length) {
       root.append(div('fleet-empty', icon('server'), div('row-title', el('strong', '', '还没有远端宿主机'),
         sub('添加另一台运行 MeadowVM 的电脑，通过 SSH 查看资源和云主机，或打开它的完整控制台。'))));
@@ -263,3 +273,403 @@ globalThis.Fleet = (() => {
   }
   return {clear, sync, panel, reload};
 })();
+
+// Placement, verified image transfer and cold copies share a session-local
+// receipt list. Preview IDs never outlive the dialog that created them.
+function dispatchCenter({local, peers, action, destination, open}) {
+  const base = '/api/dispatch';
+  const kinds = {
+    create: ['创建云主机', '比较资源，推荐运行位置', 'plus', '创建并启动'],
+    image: ['同步镜像', '发送已校验的 Linux 镜像', 'image', '确认同步'],
+    migrate: ['冷迁移', '复制已关机的云主机', 'disk', '确认迁移'],
+  };
+  const statuses = {running:'进行中', succeeded:'已完成', failed:'失败'};
+  let jobs = [], box, request = 0, fetching = false, error = '', timer, expanded = false;
+  let validate = null;
+  const active = () => local() && !document.hidden;
+  const peer = id => peers().find(h => h.id === id);
+  const validJob = j => j && typeof j.id === 'string' && !!j.id && Object.hasOwn(kinds,j.kind) &&
+    Object.hasOwn(statuses,j.status) && typeof j.hostId === 'string' && typeof j.message === 'string';
+  const running = () => jobs.some(j => j.status === 'running');
+
+  function clear() {
+    clearTimeout(timer);
+    ++request;
+    jobs = [];
+    fetching = expanded = false;
+    box = validate = null;
+    error = '';
+  }
+  function sync() {
+    if (validate) validate();
+    if (!active()) {
+      clearTimeout(timer);
+      timer = null;
+      return;
+    }
+    if (!fetching && !timer && (running() || error)) schedule();
+  }
+  function schedule() {
+    clearTimeout(timer);
+    timer = active() && (running() || error) ? setTimeout(refreshJobs, error ? 6000 : 1800) : null;
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (active() && !fetching) refreshJobs();
+    else sync();
+  });
+  async function refreshJobs() {
+    if (!active() || fetching) return;
+    const current = ++request;
+    fetching = true;
+    try {
+      const result = await api(base);
+      if (current !== request) return;
+      if (!Array.isArray(result.jobs) || !result.jobs.every(validJob)) throw new Error('任务列表格式错误。');
+      jobs = result.jobs;
+      error = '';
+    } catch (e) {
+      if (current === request) error = e.message;
+    } finally {
+      if (current === request) {
+        fetching = false;
+        drawJobs();
+        schedule();
+      }
+    }
+  }
+  function jobRow(j) {
+    const target = j.hostId === 'local' ? '本机' : peer(j.hostId)?.label || j.label;
+    let jump;
+    if ((j.status === 'succeeded' || (j.status === 'failed' && j.instanceId)) && j.kind !== 'image') {
+      const host = peer(j.hostId);
+      if (host) jump = action('result', '打开控制台', 'arrow', () => open(host));
+      else if (j.hostId === 'local' && /^v-[a-f0-9]{12}$/.test(j.instanceId)) {
+        jump = link(hrefVM({id:j.instanceId}), 'text-link', '查看云主机', icon('arrow'));
+      }
+    }
+    const summary = div('row-title',
+      div('fleet-label', el('strong', '', kinds[j.kind][0] + ' · ' + target),
+        status(statuses[j.status], {running:'starting', succeeded:'ready', failed:'error'}[j.status])),
+      span(j.status === 'failed' ? 'dispatch-error' : 'muted', j.message + (j.bytes > 0 ? ' · ' + bytes(j.bytes) : '')),
+      j.kind === 'migrate' && j.status === 'succeeded' && span('muted', '原机仍保留。请勿同时启动两台。'));
+    const item = div('line dispatch-job', summary, jump);
+    item.dataset.job = j.id;
+    item.dataset.status = j.status;
+    return item;
+  }
+  function drawJobs() {
+    if (!box || !local()) return;
+    box.hidden = !jobs.length && !error;
+    if (box.hidden) return;
+    const update = button('dispatch-reload', '刷新', 'refresh', 'text-link');
+    update.onclick = refreshJobs;
+    const rows = [...jobs].sort((a,b) => Number(b.status === 'running') - Number(a.status === 'running'));
+    const limit = Math.max(3, rows.filter(j => j.status === 'running').length);
+    box.replaceChildren(div('line', el('h3', '', '本次会话的任务'), update));
+    if (error) box.append(div('inline-error', '任务状态未更新。' + error));
+    box.append(...rows.slice(0, expanded ? rows.length : limit).map(jobRow));
+    if (rows.length > limit) {
+      const more = button('dispatch-more', expanded ? '收起' : '查看全部 ' + rows.length + ' 项', null, 'text-link');
+      more.onclick = () => { expanded = !expanded; drawJobs(); };
+      box.append(more);
+    }
+  }
+  function panels() {
+    const nodes = [];
+    if (peers().length) {
+      const tools = div('dispatch-tools');
+      for (const [kind,[label, detail, glyph]] of Object.entries(kinds)) {
+        const b = action('dispatch-' + kind, null, glyph, () => guide(kind), 'dispatch-tool');
+        b.append(div('row-title', el('strong', '', label), span('muted', detail)));
+        tools.append(b);
+      }
+      nodes.push(tools);
+    }
+    box = el('section','dispatch-jobs');
+    box.id = 'dispatch-jobs';
+    box.setAttribute('aria-live','polite');
+    drawJobs();
+    return [...nodes,box];
+  }
+
+  function blocked(v) {
+    if (!v || v.windows || v.iso || v.secureBoot || v.mediaAttached || v.driverImageId || v.windowsNIC ||
+        !usableImage(v.imageId)) return '需要受支持的 Linux 云镜像';
+    if (v.shutdownPending || v.setupStopAvailable || v.ready || v.error || v.status !== 'stopped') return '需要正常关机';
+    if (v.workstation ? v.setup !== 'ready' : !!v.setup) return '尚未完成初始化';
+    if (boundVolumes(v.id).length) return '挂有数据云盘';
+    if (v.snapshots?.length) return '有快照';
+    if (v.payloadBytes) return '挂有文件包';
+    return '';
+  }
+  function selector(name, items, label, reason = () => '') {
+    const input = el('select');
+    input.name = name;
+    input.required = true;
+    for (const item of items) {
+      const why = reason(item);
+      const option = new Option(label(item) + (why ? ' · ' + why : ''), item.id);
+      option.disabled = !!why;
+      input.add(option);
+    }
+    const first = [...input.options].find(o => !o.disabled);
+    if (first) input.value = first.value;
+    else {
+      input.add(new Option('暂无可用选项', ''),0);
+      input.selectedIndex = 0;
+    }
+    return input;
+  }
+  function pickSource(kind, fields) {
+    const create = kind === 'create';
+    const moving = kind === 'migrate';
+    const catalog = usableImages();
+    const source = moving
+      ? selector('instanceId', state.instances, v => v.name, blocked)
+      : selector('imageId', catalog, i => i.name + (create ? '' : ' · ' + i.arch),
+        i => !create && i.status !== 'ready' ? '未就绪' : '');
+    const detail = div('field-help');
+    const lock = moving && note('复制系统盘和 SSH 私钥，只能选择可信的远端。原机保留。目标主机保持关机并使用隔离网络，重新分配 SSH 端口。请勿同时启动两台。');
+    if (create) {
+      const name = textInput('name', nextName());
+      name.pattern = '[a-z]([a-z0-9\\-]{0,38}[a-z0-9])?';
+      name.title = '使用小写字母、数字或短横线，开头为字母，结尾不能是短横线。';
+      const cpu = numeric('cpus', 1, 1, 8);
+      const ram = numeric('memoryMiB', 1024, 512, 16384);
+      const disk = numeric('diskGiB', 8, 2, 256);
+      const display = el('input');
+      display.type = 'checkbox';
+      display.name = 'desktop';
+      fields.append(field('云主机名称', name, name.title), field('Linux 云镜像', source),
+        div('spec-fields', field('vCPU（核）', cpu), field('内存（MiB）', ram), field('系统盘（GiB）', disk)),
+        networkChoice(),
+        el('label','consent',display,div('row-title',el('strong','','开启图形控制台'),el('small','','可查看启动画面和终端，不会安装桌面环境。'))),
+        detail);
+      source.onchange = () => {
+        const image = getImage(source.value);
+        ram.min = Math.max(512, image?.minMemoryMiB || 0);
+        disk.min = Math.max(2, image?.minDiskGiB || 0);
+        if (ram.valueAsNumber < +ram.min) ram.value = ram.min;
+        if (disk.valueAsNumber < +disk.min) disk.value = disk.min;
+        detail.textContent = image ? '预览时将检查本机和已登记的远端。确认后才会创建并启动。' : '没有可用的 Linux 云镜像。';
+      };
+    } else {
+      const target = selector('hostId', peers(), h => h.label + ' · ' + h.address);
+      fields.append(field(moving ? '本机云主机' : '本机镜像',source), detail, field('目标宿主机',target));
+      if (lock) fields.append(lock);
+      fields.append(sub('预览仅检查选中的远端。确认后才会传输。'));
+      source.onchange = () => {
+        const v = getVM(source.value), image = getImage(source.value);
+        detail.textContent = moving
+          ? v ? [imageName(v), v.cpus + ' 核', mem(v.memoryMiB), gib(v.diskGiB) + ' 系统盘'].join(' · ')
+            : '仅支持已正常关机的 Linux 云主机，不能带数据云盘、快照、安装盘或文件包。'
+          : image ? bytes(image.size) + ' · 本机已校验。同步后可在远端直接使用。'
+            : '请先在镜像库下载并校验 Linux 云镜像。';
+      };
+    }
+    source.onchange();
+    return source;
+  }
+
+  function guide(kind) {
+    if (!local() || !peers().length || dialog.open) return;
+    const [titleText,,,confirmText] = kinds[kind];
+    const fields = el('fieldset','form-content dispatch-fields');
+    const source = pickSource(kind, fields);
+    const review = div('form-content dispatch-review');
+    const content = div('dispatch-guide',fields,review);
+    review.hidden = true;
+    let plan, busy = false, deadline, invalid = false;
+    const formIsCurrent = () => dialog.open && content.isConnected && local();
+    const input = name => fields.querySelector('[name="' + name + '"]');
+    const staleSource = () => {
+      if (kind === 'create') return !usableImage(source.value);
+      if (!peer(input('hostId').value)) return true;
+      if (kind === 'image') return usableImage(source.value)?.status !== 'ready';
+      return !!blocked(getVM(source.value));
+    };
+    function payload() {
+      if (kind === 'create') {
+        const request = {name: input('name').value.trim(), imageId: source.value,
+          cpus:input('cpus').valueAsNumber, memoryMiB: input('memoryMiB').valueAsNumber,
+          diskGiB: input('diskGiB').valueAsNumber, network: input('network').value, desktop:input('desktop').checked};
+        return {kind, request};
+      }
+      return {kind, hostId:input('hostId').value, [source.name]:source.value};
+    }
+    const submit = () => {
+      if (!busy && formIsCurrent()) {
+        if (plan) confirmPlan();
+        else preview();
+      }
+    };
+    showForm(titleText,content,'检查并预览',submit,{focus:input('name') || source});
+    const go = dialog.querySelector('[type=submit]');
+    const destinationHint = sub();
+    destinationHint.setAttribute('aria-live','polite');
+    go.disabled = !source.value;
+    const back = button('dispatch-back','修改', 'left','text-link');
+    back.hidden = true;
+    dialog.querySelector('.modal-foot').prepend(back);
+    back.onclick = () => {
+      if (busy) return;
+      clearTimeout(deadline);
+      plan = null;
+      invalid = false;
+      fields.hidden = fields.disabled = false;
+      back.hidden = review.hidden = true;
+      review.replaceChildren();
+      go.disabled = false;
+      go.textContent = '检查并预览';
+      formError('');
+      dialog.scrollTop = 0;
+      source.focus({preventScroll:true});
+    };
+    dialog.addEventListener('close', () => {
+      clearTimeout(deadline);
+      if (validate === update) validate = null;
+    }, {once:true});
+    function selected() {
+      const id = review.querySelector('input[name=candidate]:checked')?.value;
+      return plan?.candidates.find(c => c.hostId === id && c.eligible &&
+        (id === 'local' ? kind === 'create' : !!peer(id)));
+    }
+    function update() {
+      if (!formIsCurrent() || busy || !plan || invalid) return;
+      if (Date.now() >= Date.parse(plan.expiresAt) || staleSource()) {
+        invalid = true;
+        go.disabled = true;
+        formError('预览已过期或来源已变化。请点「修改」重新检查。');
+        return;
+      }
+      const target = selected();
+      if (kind === 'create') {
+        const name = target?.hostId === 'local' ? '本机' : peer(target?.hostId)?.label;
+        destinationHint.textContent = name ? '将在「' + name + '」创建并启动。' : '';
+      }
+      go.disabled = !target || (kind === 'migrate' && !review.querySelector('[name=trusted]').checked);
+    }
+    function describe(data) {
+      const config = data.request;
+      if (config) {
+        return div('dispatch-recap', el('strong','',config.name + ' · ' + getImage(config.imageId).name),
+          sub([config.cpus + ' 核',mem(config.memoryMiB),gib(config.diskGiB) + ' 系统盘',
+            networkName(config),config.desktop && '图形控制台'].filter(Boolean).join(' · ')),
+          config.network === 'nat' && sub('可访问目标宿主机、局域网和外网，不继承宿主机代理。'));
+      }
+      const h = peer(data.hostId);
+      const item = kind === 'image' ? getImage(data.imageId) : getVM(data.instanceId);
+      return div('dispatch-recap', el('strong','', item.name + ' → ' + h.label), el('code','fleet-address',destination(h)),
+        sub(kind === 'image' ? '本机已校验 · ' + bytes(item.size) : '目标副本保持关机、网络隔离并重新分配 SSH 端口。原机保留。'));
+    }
+    function showCandidates(data) {
+      const options = el('fieldset','dispatch-options',el('legend','',kind === 'create' ? '选择运行位置' : '目标检查'));
+      const available = plan.candidates.filter(c => c.eligible && (c.hostId === 'local' || peer(c.hostId)));
+      const choice = available.find(c => c.hostId === plan.recommended) || (available.length === 1 && available[0]);
+      for (const c of plan.candidates) {
+        const radio = el('input');
+        radio.name = 'candidate';
+        radio.type = 'radio';
+        radio.value = c.hostId;
+        radio.disabled = !available.includes(c);
+        radio.checked = choice === c;
+        radio.onchange = update;
+        const h = peer(c.hostId);
+        const name = c.hostId === 'local' ? '本机 · ' + state.host.name : h?.label || c.label;
+        const label = div('fleet-label',el('strong','',name),
+          kind === 'create' && c.eligible && c.hostId === plan.recommended && span('dispatch-pick','推荐'));
+        const detail = [c.arch, c.eligible && c.availableMiB != null && '可分配内存 ' + mem(c.availableMiB),
+          c.eligible && c.freeDiskGiB != null && '可用磁盘 ' + gib(c.freeDiskGiB),
+          c.cached && kind !== 'migrate' && '已有镜像'].filter(Boolean).join(' · ');
+        const why = c.reason || (radio.disabled ? '此宿主机不可用，请刷新后重试。' : '');
+        options.append(el('label','dispatch-option',radio,div('row-title',label,detail && el('small','',detail),
+          why && el('small', radio.disabled ? 'dispatch-error' : '',why))));
+      }
+      review.replaceChildren(describe(data),options);
+      if (!available.length) review.append(note('没有可用的宿主机。请修改配置或检查远端状态。'));
+      else if (kind === 'create') review.append(destinationHint);
+      if (kind === 'migrate') {
+        const trust = el('input');
+        trust.type = 'checkbox';
+        trust.name = 'trusted';
+        trust.onchange = update;
+        review.append(note('目标将获得系统盘和 SSH 私钥，两台云主机共享身份。'),
+          el('label','consent',trust,span('','我信任这台宿主机，并且不会同时启动原机和副本。')));
+      }
+      review.append(el('small','dispatch-expiry','有效至 ' + new Date(plan.expiresAt).toLocaleTimeString('zh-CN',{hour12:false})));
+      fields.hidden = true;
+      back.hidden = review.hidden = false;
+      go.textContent = confirmText;
+      dialog.scrollTop = 0;
+      (options.querySelector('input:checked') || back).focus({preventScroll:true});
+      validate = update;
+      deadline = setTimeout(update,Math.max(0,Date.parse(plan.expiresAt)-Date.now()+10));
+    }
+    async function preview() {
+      if (staleSource()) return formError('来源或目标已变化。请关闭窗口后重试。');
+      const data = payload();
+      formError('');
+      busy = fields.disabled = go.disabled = true;
+      go.textContent = '正在检查…';
+      try {
+        const next = await api(base + '/preview',data,'POST',65000);
+        if (!formIsCurrent()) return;
+        if (next.kind !== kind || !next.id || typeof next.id !== 'string' ||
+          !Number.isFinite(Date.parse(next.expiresAt)) || !Array.isArray(next.candidates) ||
+          next.candidates.some(c => !c?.hostId || typeof c.eligible !== 'boolean') ||
+          new Set(next.candidates.map(c=>c.hostId)).size !== next.candidates.length ||
+          (kind !== 'create' && (next.candidates.length !== 1 || next.candidates[0].hostId !== data.hostId)) ||
+          staleSource()) throw new Error('预览与所选操作不一致，请重新检查。');
+        plan = next;
+        showCandidates(data);
+      } catch (e) {
+        plan = null;
+        if (formIsCurrent()) formError(e.message);
+      } finally {
+        busy = false;
+        if (plan) update();
+        else {
+          go.textContent = '检查并预览';
+          go.disabled = fields.disabled = false;
+        }
+      }
+    }
+    async function confirmPlan() {
+      update();
+      const choice = selected();
+      if (invalid || go.disabled || !choice) return;
+      const hostId = choice.hostId;
+      // The confirmation is single-use. A lost response is reconciled
+      // through the session's job list, never by replaying the write.
+      busy = actionBusy = true;
+      for (const control of dialog.querySelectorAll('input,button')) control.disabled = true;
+      go.textContent = '正在提交…';
+      try {
+        const job = await api(base + '/confirm',{id:plan.id,hostId},'POST');
+        if (loggedOut) return;
+        if (!validJob(job) || job.kind !== kind || job.hostId !== hostId) throw new Error('未能核对任务回执。');
+        ++request;
+        fetching = false;
+        jobs = [job,...jobs.filter(j => j.id !== job.id)];
+        error = '';
+        toast(job.status === 'failed' ? job.message : '已提交，可在宿主机页查看任务。',job.status === 'failed');
+      } catch (e) {
+        if (!loggedOut) {
+          toast(e.message + ' 请核对任务列表，不会自动重发。',true);
+          ++request;
+          fetching = false;
+          refreshJobs();
+        }
+      } finally {
+        actionBusy = false;
+        if (!loggedOut) {
+          dialog.close();
+          drawJobs();
+          schedule();
+          box?.scrollIntoView({block:'nearest'});
+        }
+      }
+    }
+  }
+  return {panels, sync, clear, refresh:refreshJobs};
+}

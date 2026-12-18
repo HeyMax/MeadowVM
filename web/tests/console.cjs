@@ -112,6 +112,7 @@ function fixture() {
     assert.equal(req.headers().authorization, 'Bearer test-access');
     if (flags.expire) return route.fulfill({ status: 401, json: { error: 'test: expired' } });
     if (method === 'GET') {
+      if(url==='/api/dispatch')return route.fulfill({json:{jobs:[]}});
       if(url==='/api/hosts')return route.fulfill({json:{hosts:[],remote:false}});
       if(url==='/api/batches')return route.fulfill({json:{batches:batches.jobs}});
       if(url.startsWith('/api/batches/')){
@@ -1345,6 +1346,7 @@ async function test(browser) {
   );
   try {
     if (!process.env.MEADOWVM_ONLY_BATCH) {
+      await require('./dispatch.cjs')(browser, fixture, origin, output);
       await require('./fleet.cjs')(browser, fixture, origin, output);
       if (!process.env.MEADOWVM_ONLY_FLEET) await test(browser);
     }
