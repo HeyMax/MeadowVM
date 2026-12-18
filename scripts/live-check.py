@@ -48,7 +48,7 @@ def test():
     start()
     session()
     name="audit-"+secrets.token_hex(3)
-    vm=api("/instances",{"name":name,"cpus":1,"diskGiB":3,"memoryMiB":768,"imageId":state()["images"][0]["id"]},expect=202)
+    vm=api("/instances",{"name":name,"network":"isolated","cpus":1,"diskGiB":3,"memoryMiB":768,"imageId":state()["images"][0]["id"]},expect=202)
     path="/instances/"+vm["id"]
     first=time.monotonic()
     wait(lambda:ready(name),"first SSH")

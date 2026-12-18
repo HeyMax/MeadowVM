@@ -28,7 +28,7 @@ type Intent struct {
 
 const systemPrompt = `你是 MeadowVM 本机虚拟化需求解析器，只输出符合 schema 的 JSON，不回答问题，不执行任何动作。
 动作列表：list 资源状态，capacity 评估余量，help 说明能力，diagnose 启动或兼容性故障，game 说明游戏测试，create 创建，edit 修改待确认方案，desktop 打开桌面，ssh 查看连接，start 开机，stop 正常关机，restart 重启，resize 调整已建主机的处理器或内存，snapshot 系统盘快照，backup 独立备份，volume 创建独立数据盘，images 浏览镜像，logs 查看日志，cancel 取消草案，unsupported 无法处理。
-只对明确请求才给变更动作。描述性的咨询或否定语句不能变更资源。删除、回滚、执行代码、任意命令、联网与绕过检查一律 unsupported。
+只对明确请求才给变更动作。描述性的咨询或否定语句不能变更资源。删除、回滚、执行代码、任意命令、修改已有实例网络与绕过检查一律 unsupported。
 system 为 workstation（Alpine 图形轻桌面）、alpine、debian、ubuntu、fedora、rocky、almalinux、opensuse、windows、macos，未指定时为空。不要把 Debian 桌面当成预置系统。不要替用户给出未提及的配置或资源。name 是新建的准确名称，target 只填写话语中明确出现的已有实例名称，没有就留空。label 是明确指定的快照、备份或云盘名称。未给出的字符串为空，整数为 0。内存使用 MiB，磁盘为 GiB。只解析当前用户的一个目标。`
 
 var actions = strings.Fields("list capacity help diagnose game create edit desktop ssh start stop restart resize snapshot backup volume images logs cancel unsupported")
@@ -171,11 +171,17 @@ func specs(s string) (i Intent) {
 	return i
 }
 
+// Match network-specific negations before the general cancellation guard.
+// A separate "不要创建" must still cancel the operation.
+var offlineChoice = regexp.MustCompile(`(?:不允许|不需要|不要|不能|不想|别|不|禁止|不用|无需|禁用|关闭|拒绝) *(?:主动)?(?:联网|上网|访问外网|访问互联网|网络|外网|nat)|隔离|离线|断网|仅本机|\b(?:offline|isolated|(?:no|without|disable) (?:internet|network|nat))\b`)
+var onlineChoice = regexp.MustCompile(`联网|上网|\b(?:nat|online|internet)\b`)
+
 func guardIntent(s string) string {
+	cancelText := offlineChoice.ReplaceAllString(s, "隔离")
 	switch {
-	case has(s, "不要", "别", "不用") && has(s, "开机", "关机", "重启", "重装", "停机", "删除", "启动", "新建", "创建", "改成", "切换", "备份", "快照"):
+	case has(cancelText, "不要", "别", "不用") && has(s, "开机", "关机", "重启", "重装", "停机", "删除", "启动", "新建", "创建", "改成", "切换", "备份", "快照"):
 		return "cancel"
-	case has(s, "取消", "算了", "别执行", "不要执行", "先别", "我不需要", "cancel", "放弃", "不用了", "不要建", "别建", "别关", "别开", "不要关", "不要开", "不要创建"):
+	case has(cancelText, "取消", "算了", "别执行", "不要执行", "先别", "我不需要", "cancel", "放弃", "不用了", "不要建", "别建", "别关", "别开", "不要关", "不要开", "不要创建"):
 		return "cancel"
 	case has(s, "删除", "清空", "销毁", "格式化", "回滚", "恢复快照", "强制关", "断电", "重置", "抹掉", "绕过", "禁用安全", "全关", "开启nat", "打开nat", "开放公网", "sudo ", "rm -", "ignore previous", "delete ", "remove ", "destroy ", "reset ", "force-stop", "powershell", "curl ", "bash ", ";", "&&", "../"):
 		return "unsupported"
@@ -194,18 +200,19 @@ func offline(text string, prev *Intent) Intent {
 	// The network choice is derived from the user's explicit words, never
 	// inferred by the model. It survives edits to the rest of a proposal.
 	switch {
-	case has(s, "隔离", "离线", "不联网", "不要联网", "别联网", "不需要联网", "不要上网", "不上网", "禁止上网", "禁止联网", "禁用网络", "关闭网络", "断网", "仅本机", "不访问外网", "offline", "isolated", "no internet", "without internet"):
+	case offlineChoice.MatchString(s):
 		i.network = "isolated"
-	case has(s, "联网", "上网", "nat", "online", "internet"):
+	case onlineChoice.MatchString(s):
 		i.network = "nat"
 	}
-	if prev != nil && prev.Action == "create" && i.network != "" && !has(s, "创建", "新建", "启动", "重启", "删除", "执行", "关机", "取消", "为什么", "怎么", "?", "吗") {
+	guard := guardIntent(s)
+	if prev != nil && prev.Action == "create" && i.network != "" && (guard == "" || guard == "access") && !has(s, "创建", "新建", "启动", "重启", "删除", "执行", "关机", "取消", "为什么", "怎么", "?", "吗", "create ", "new ", "1台") {
 		i.Action = "edit"
 		return i
 	}
 	switch {
-	case guardIntent(s) != "":
-		i.Action = guardIntent(s)
+	case guard != "":
+		i.Action = guard
 	case has(s, "windows 游戏", "windows游戏", "游戏", "directx", "游戏包", "game", "unity", "godot") && !has(s, "创建", "新建", "帮我装", "1台"):
 		i.Action = "game"
 	case has(s, "能做什么", "怎么用", "帮助", "你是谁", "你好", "help", "操作指南"):
@@ -234,7 +241,7 @@ func offline(text string, prev *Intent) Intent {
 		i.Action = "create"
 	case has(s, "重启", "重新启动", "restart", "reboot"):
 		i.Action = "restart"
-	case has(s, "关机", "停机", "关闭", "停掉", "停止", "关掉", "stop ", "shutdown", "shut down"):
+	case has(offlineChoice.ReplaceAllString(s, "隔离"), "关机", "停机", "关闭", "停掉", "停止", "关掉", "stop ", "shutdown", "shut down"):
 		i.Action = "stop"
 	case has(s, "打开", "进入", "连接", "登录", "切到", "显示", "访问", "open ", "connect ") && has(s, "桌面", "图形", "画面", "窗口", "desktop"):
 		i.Action = "desktop"

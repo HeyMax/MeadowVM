@@ -233,3 +233,34 @@ func TestOfflineAccessAndBatchGuide(t *testing.T) {
 		t.Fatal("read-only guide changed a guest")
 	}
 }
+
+func TestCreationNetworkIntent(t *testing.T) {
+	for _, tc := range []struct{ prompt, want string }{
+		{"创建一台 Debian", "允许联网"},
+		{"创建一台 Debian，不要联网", "禁止主动上网"},
+		{"新建一台 Ubuntu，不用联网", "禁止主动上网"},
+		{"创建一台 Debian，关闭网络", "禁止主动上网"},
+		{"create Debian without internet", "禁止主动上网"},
+	} {
+		a, _ := newLab(t)
+		r := ask(t, a, "owner", "", tc.prompt)
+		if r.Plan == nil || !strings.Contains(strings.Join(r.Plan.Details, " "), tc.want) {
+			t.Fatalf("%s: %+v %s", tc.prompt, r.Plan, r.Text)
+		}
+	}
+	a, _ := newLab(t)
+	r := ask(t, a, "user", "", "创建一台 Debian，离线")
+	for _, prompt := range []string{"内存改成 2G", "叫它 native", "改成 2 核"} {
+		r = ask(t, a, "user", r.Conversation, prompt)
+		if r.Plan == nil || !strings.Contains(strings.Join(r.Plan.Details, " "), "禁止主动上网") {
+			t.Fatal(prompt, r.Plan, r.Text)
+		}
+	}
+	r = ask(t, a, "user", r.Conversation, "允许联网")
+	if r.Plan == nil || !strings.Contains(strings.Join(r.Plan.Details, " "), "允许联网") {
+		t.Fatal(r)
+	}
+	if next := ask(t, a, "user", r.Conversation, "不要创建，别联网"); next.Plan != nil {
+		t.Fatal("cancellation became an edit")
+	}
+}

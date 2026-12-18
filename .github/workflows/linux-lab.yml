@@ -9,6 +9,11 @@ on:
         type: boolean
         default: false
 
+      allow_https:
+        description: Also boot a separate fourth guest to verify public DNS and Alpine HTTPS on the disposable runner
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -43,10 +48,11 @@ jobs:
           sudo -n apt-get install -y --no-install-recommends \
             qemu-system-x86 qemu-utils seabios openssh-client python3 \
             curl ca-certificates iproute2 util-linux libwrap0
-      - name: Stage pinned inputs, then run with loopback as the only network
+      - name: Stage pinned inputs, verify optional public HTTPS, then run the isolated lab
         shell: bash
         env:
           GOTOOLCHAIN: local
+          ALLOW_HTTPS: ${{ inputs.allow_https }}
         run: |
           set -euo pipefail
           umask 077
@@ -78,6 +84,18 @@ jobs:
             if [[ "$kvmgid" != 0 && "$kvmgid" != "$gid" ]]; then
               groups="$gid,$kvmgid"
             fi
+          fi
+          if [[ "$ALLOW_HTTPS" == true ]]; then
+            # Only the dedicated disposable public probe uses normal runner
+            # egress. No SSH daemon, forwarding to LAN or changes to networking.
+            sudo -n timeout --kill-after=10s 9m unshare --mount --propagation private \
+              --pid --fork --kill-child --mount-proc /bin/sh -eu -c '
+                mount -t tmpfs -o nodev,nosuid,noexec,mode=1777,size=4g tmpfs /tmp
+                exec setpriv --reuid="$1" --regid="$2" --groups="$3" --no-new-privs -- \
+                  /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C \
+                  MEADOWVM_DISPOSABLE_HTTPS=yes /usr/bin/python3 -I -B "$4" \
+                  --binary "$5" --image "$6" --public-https
+              ' probe "$uid" "$gid" "$groups" "$GITHUB_WORKSPACE/scripts/linux-lab.py" "$work/meadowvm" "$image"
           fi
           # Only system utilities run as root. The lab is unprivileged PID 1.
           # Killing unshare, including on timeout, tears down all guest processes.

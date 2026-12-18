@@ -114,26 +114,7 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(p, "/api/") {
-		if r.Method != "GET" && r.Method != "HEAD" {
-			http.Error(w, "method", 405)
-			return
-		}
-		if p == "/" {
-			p = "/index.html"
-		}
-		switch p {
-		case "/index.html", "/style.css", "/app.js", "/viewer.js", "/mark.svg", "/meadow.css", "/meadow.js", "/agents.js", "/agents.css", "/fleet.js", "/fleet.css":
-		default:
-			http.NotFound(w, r)
-			return
-		}
-		b, err := web.Assets.ReadFile(p[1:])
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		h.Set("Content-Type", mime.TypeByExtension(p[strings.LastIndex(p, "."):]))
-		_, _ = w.Write(b)
+		web.ServeAsset(w, r)
 		return
 	}
 	if r.Method == "POST" && strings.HasPrefix(p, "/api/images/") && strings.HasSuffix(p, "/import") {

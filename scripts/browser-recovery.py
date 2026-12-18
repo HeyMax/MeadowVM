@@ -39,6 +39,7 @@ with sync_playwright() as pw:
         if p.locator('label[for="purpose-server"]').count():p.locator('label[for="purpose-server"]').click()
         p.locator('dialog input[name="name"]').fill(name)
         p.locator("#image-select").select_option("debian-13-20260712-2537")
+        p.locator("#create-network").select_option("isolated")
         expect(p.locator('input[name="diskGiB"]')).to_have_attribute("min","3")
         confirm()
         expect(p.locator("#main")).to_contain_text(name)

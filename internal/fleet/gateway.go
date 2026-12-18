@@ -8,7 +8,6 @@ import (
 	"errors"
 	"io"
 	"log"
-	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -201,25 +200,7 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(path, "/api/") {
-		if r.Method != "GET" && r.Method != "HEAD" {
-			http.NotFound(w, r)
-			return
-		}
-		if path == "/" {
-			path = "/index.html"
-		}
-		switch path {
-		case "/index.html", "/app.js", "/style.css", "/mark.svg", "/viewer.js", "/agents.css", "/agents.js", "/meadow.css", "/meadow.js", "/fleet.css", "/fleet.js":
-			b, e := web.Assets.ReadFile(path[1:])
-			if e != nil {
-				http.NotFound(w, r)
-				return
-			}
-			w.Header().Set("Content-Type", mime.TypeByExtension(path[strings.LastIndexByte(path, '.'):]))
-			_, _ = w.Write(b)
-		default:
-			http.NotFound(w, r)
-		}
+		web.ServeAsset(w, r)
 		return
 	}
 	if r.Method == "POST" && path == "/api/session" {

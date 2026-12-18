@@ -3,7 +3,7 @@
 
 Run via .github/workflows/linux-lab.yml. Requires an already-built CLI, a
 pre-verified Alpine amd64 image, an OpenSSH server executable and private PID,
-network and mount namespaces. The experiment never downloads anything. Both
+network and mount namespaces. The separate opt-in HTTPS probe uses normal runner egress to verify a public checksum. Both
 controllers, sshd and the synthetic guest HTTP target bind only to loopback.
 """
 import argparse
@@ -585,13 +585,67 @@ class Lab:
         # Namespace PID 1 exiting is the final guard for detached QEMU processes.
 
 
+def public_https(args):
+    check(os.getenv("MEADOWVM_DISPOSABLE_HTTPS") == "yes" and not args.disposable and
+          sys.platform == "linux" and platform.machine() == "x86_64" and os.getpid() == 1 and
+          os.geteuid() != 0 and os.getuid() != 0, "requires unprivileged disposable runner")
+    check(any(line.split()[1:3] == ["/tmp", "tmpfs"] for line in Path("/proc/mounts").read_text().splitlines()),
+          "private tmpfs required")
+    check("NoNewPrivs:\t1" in Path("/proc/self/status").read_text(), "no-new-privileges required")
+    os.umask(0o077)
+    with tempfile.TemporaryDirectory(dir="/tmp", prefix="meadow-https-") as directory:
+        lab = Lab(Path(directory), args)
+        try:
+            lab.start(args.image)
+            key = lab.create("lab-https")
+            lab.boot(key)
+            script = """
+import http.client, socket, ssl
+host = 'dl-cdn.alpinelinux.org'
+try:
+    socket.getaddrinfo(host, 443, socket.AF_INET, socket.SOCK_STREAM)
+    c = http.client.HTTPSConnection(host, timeout=12, context=ssl.create_default_context())
+    c.request('GET', '/alpine/v3.25/releases/cloud/alpine-3.25.1-x86_64-cloudinit-r0.qcow2.sha512')
+    r = c.getresponse()
+    print(r.read(1024).split()[0].decode('ascii') if r.status == 200 else 'http')
+    c.close()
+except socket.gaierror:
+    print('dns')
+except ssl.SSLError:
+    print('tls')
+except OSError:
+    print('socket')
+"""
+            for _ in range(3):
+                result = lab.cli("ssh", key, shlex.join(["python3", "-I", "-S", "-c", script]), timeout=45)
+                if result == "4d63904efaf98fa2ac46b15a5ba5260e961e8638c328705ff410aa7246211d4c68c91b736d2a442b562cf3521ea7428b107a08d97b7de60db2610db8fd5bf641":
+                    break
+                time.sleep(2)
+            else:
+                stage = result if result in ("dns", "tls", "socket", "http") else "checksum"
+                raise Failure("public guest probe: " + stage)
+            ok("default NAT guest resolved public DNS and verified Alpine HTTPS certificate and SHA-512 response")
+            path = "/api/instances/" + key
+            lab.request("POST", path + "/stop", {}, 202)
+            lab.stopped(key)
+            lab.request("DELETE", path, {}, 202)
+            check(not lab.state()["instances"], "public guest cleanup")
+            lab.ids.clear()
+        finally:
+            lab.close()
+    ok("public HTTPS test guest and temporary state removed")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disposable", action="store_true")
     parser.add_argument("--binary", type=Path, required=True)
     parser.add_argument("--image", type=Path, required=True)
-    parser.add_argument("--sshd", type=Path, required=True)
+    parser.add_argument("--sshd", type=Path)
+    parser.add_argument("--public-https", action="store_true")
     args = parser.parse_args()
+    if args.public_https:
+        return public_https(args)
     guard(args)
     os.umask(0o077)
     def stop(*_):
