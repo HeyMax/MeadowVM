@@ -4,6 +4,16 @@ MeadowVM 的 Windows 模式为实验性功能。Windows 11 ARM64 专业版已实
 
 **如果旧实例提示“这台电脑必须支持安全启动”**，先保留原机，在镜像库点击「准备安全启动」。看到「安全启动固件已就绪」后，从同一张 Windows ISO **新建**实例。更新软件、准备固件和重启旧实例都不会改写旧实例的 UEFI 变量、TPM 或磁盘。不要删除、改名或互换这些文件。若旧实例已有数据，请先独立备份。
 
+## 安装阶段无法关机
+
+Windows 安装程序可能忽略虚拟电源按钮。对于下面记录的简体中文 ARM64 安装盘，系统盘还是空白小盘时，控制台的「关机」确认框提供「退出 Windows 安装程序并正常关机」。请先确认自己处于选择语言、键盘或版本的初始页面。此操作放弃未完成的安装会话，保留原盘和安装介质。
+
+确认后，程序在本机检查镜像标识、系统盘文件大小、QMP 读写统计和 800×600 安装画面的静态文字区域。在匹配的初始页面发送 Shift + F10，核对空白的 WinPE 提示符后输入固定的 [wpeutil shutdown](https://learn.microsoft.com/windows-hardware/manufacture/desktop/wpeutil-command-line-options)。确认整行命令和目标盘状态后才按回车。操作期间不要同时输入。不会向 Agent 发送画面。其他版本或分辨率不保证匹配，核对失败时请打开桌面检查，不会自动断电。取消勾选保留普通电源请求。
+
+正常关机超过 45 秒时会保持运行状态并提供桌面和重试入口。正在复制系统文件、安装更新或保存工作时，请等待。已安装 Windows 可以通过开始菜单关机。只有确认没有未保存数据并了解风险时才使用「强制关机」。稍后正常关机也会自动清除提示。
+
+2026-12-18 在 Apple Silicon、HVF、全新空盘和正版 ARM64 ISO 上，从浏览器复现普通关机 45.3 秒未响应，再选择「退出安装并关机」，约 3 秒后实例停止，错误和待处理标志清空。可在独立的空测试环境中用 `MEADOWVM_TEST_SETUP_SHUTDOWN=1 python3 scripts/windows-screen-check.py` 复测，需预先准备该脚本指定的安装介质、固件和 Playwright。
+
 ## 使用自己的安装介质
 
 1. 在 Apple Silicon 或 ARM64 Linux 宿主上下载 [微软官方 Windows 11 Arm64 ISO](https://www.microsoft.com/zh-cn/software-download/windows11arm64)。在 x86_64 Linux 宿主上选择 [微软官方 x64 ISO](https://www.microsoft.com/zh-cn/software-download/windows11)。请使用官方页面的版本和语言选项，短期下载链接到期后需从官网重新获取。

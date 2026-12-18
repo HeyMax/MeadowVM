@@ -59,6 +59,30 @@ with sync_playwright() as pw:
         cli("screenshot",v['id'],str(lab/(name+'.png')))
         print('Captured. Inspect win-screen.png to confirm setup stage.',errors,flush=True)
         assert not errors
+        if os.getenv('MEADOWVM_TEST_SETUP_SHUTDOWN')=='1':
+            assert read().get('setupStopAvailable') and read()['id']==v['id']
+            p.locator('.heading [data-action=stop]').click()
+            expect(p.locator('input[name=exitInstaller]')).to_be_checked()
+            p.locator('input[name=exitInstaller]').uncheck()
+            with p.expect_response(lambda r:r.url.endswith('/stop')):
+                p.locator('dialog button[type=submit]').click()
+            p.locator('#nav a[href="#home"]').click()
+            confirm=p.locator(f'.shutdown-help [data-action=stop-setup][data-id="{v["id"]}"]')
+            expect(confirm).to_be_visible(timeout=68000)
+            assert read()['shutdownPending'] and read()['status']=='running'
+            p.screenshot(path=str(lab/'win-timeout.png'))
+            confirm.click()
+            with p.expect_response(lambda r:r.url.endswith('/stop-setup')) as submitted:
+                p.locator('dialog button[type=submit]').click()
+            assert submitted.value.status==202
+            deadline=time.monotonic()+60
+            while time.monotonic()<deadline and read()['status']!='stopped':
+                time.sleep(.4)
+            final=read()
+            assert final['status']=='stopped' and not final.get('shutdownPending') and not final['error']
+            expect(confirm).to_have_count(0)
+            p.screenshot(path=str(lab/'win-stopped.png'))
+            print('PASS Windows installer guest shutdown, no forced power-off')
     except Exception:
         p.screenshot(path=str(lab/'win-browser-failure.png'))
         raise

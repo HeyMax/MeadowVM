@@ -31,6 +31,7 @@
 | POST /api/instances | name、imageId、cpus、memoryMiB、diskGiB |
 | GET /api/instances/{id}/log | 最近 64 KiB 串口输出，按不可信文本展示 |
 | POST /api/instances/{id}/start | 启动 |
+| POST /api/instances/{id}/stop-setup | 仅限本机浏览器会话，confirmInstance 必须等于目标 id。只在 setupStopAvailable 且用户明确确认退出安装时使用。不会自动强制断电 |
 | POST /api/instances/{id}/stop | 请求正常关机，超时不自动断电 |
 | POST /api/instances/{id}/force-stop | 强制断电，可能损坏客机数据 |
 | POST /api/instances/{id}/restart | 关机成功后重新启动 |

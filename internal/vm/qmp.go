@@ -140,6 +140,8 @@ func Running(s Spec) bool {
 	return ok
 }
 
+var ErrPowerPending = errors.New("已发送关机请求，45 秒内未收到关机完成信号。虚拟机仍在运行")
+
 func Stop(ctx context.Context, s Spec, force bool) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -173,6 +175,9 @@ func Stop(ctx context.Context, s Spec, force bool) error {
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
+	return waitForExit(ctx, s, wait, force)
+}
+func waitForExit(ctx context.Context, s Spec, wait time.Duration, force bool) error {
 	deadline, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	ticker := time.NewTicker(120 * time.Millisecond)
@@ -180,7 +185,13 @@ func Stop(ctx context.Context, s Spec, force bool) error {
 	for {
 		select {
 		case <-deadline.Done():
-			return fmt.Errorf("等待客户机关闭超时，请检查串口日志: %w", deadline.Err())
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			if force {
+				return errors.New("强制关机后进程仍未退出，请检查宿主机状态")
+			}
+			return ErrPowerPending
 		case <-ticker.C:
 			f, lockErr := lease(s)
 			if errors.Is(lockErr, errBusy) {

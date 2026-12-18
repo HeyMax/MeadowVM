@@ -297,6 +297,15 @@ function fixture() {
       case 'DELETE /api/backups/b-1':
         state.backups = [];
         break;
+      case 'POST /api/instances/v-1/stop-setup':
+        assert.deepEqual(data,{confirmInstance:v.id});
+        assert.ok(v.setupStopAvailable && v.windows && v.mediaAttached);
+        v.status='stopped';
+        v.ready=false;
+        v.shutdownPending=false;
+        v.setupStopAvailable=false;
+        v.error='';
+        break;
       case 'POST /api/instances/v-1/stop':
       case 'POST /api/instances/v-1/force-stop':
         v.status = 'stopped';
@@ -803,7 +812,26 @@ async function test(browser) {
     await sync();
     await page.getByText('已配置安全启动固件', { exact: true }).waitFor();
     assert.equal(await page.locator('[data-action=backup]').count(), 0);
-    await guarded('stop', /关机/);
+    state.instances[0].shutdownPending = true;
+    state.instances[0].setupStopAvailable = true;
+    state.instances[0].error = '关机请求已发送，虚拟机仍在运行';
+    await sync();
+    await nav('home');
+    await get('.shutdown-help').waitFor();
+    await shot('power-recovery');
+    const priorWrites = writes.length;
+    await click('.shutdown-help [data-action=force-stop]');
+    assert.match(await get('dialog').innerText(), /直接断电/);
+    await page.keyboard.press('Escape');
+    await click('.shutdown-help [data-action=stop-setup]');
+    assert.equal(await get('input[name=exitInstaller]').isChecked(),true);
+    assert.match(await get('dialog').innerText(), /wpeutil shutdown/);
+    await page.keyboard.press('Escape');
+    assert.equal(writes.length,priorWrites);
+    await click('main .identity');
+    await guarded('stop', /退出 Windows 安装/);
+    assert.equal(writes.at(-1),'POST /api/instances/v-1/stop-setup');
+    await get('.shutdown-help').waitFor({state:'detached'});
     state.media.push({id:'iso-driver',name:'drivers.iso',arch:'arm64',windows:false});
     await sync();
     await action('configure');

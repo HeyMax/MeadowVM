@@ -115,13 +115,20 @@ func (m *Manager) load() error {
 			v.Error = e.Error()
 		case live:
 			v.Status = "running"
-			v.Error = ""
+			if strings.HasPrefix(v.Error, "等待客户机关闭超时，") {
+				v.Error = vm.ErrPowerPending.Error()
+				v.ShutdownPending = true
+			}
+			if !v.ShutdownPending {
+				v.Error = ""
+			}
 		default:
 			if _, err := os.Stat(vm.DiskPath(spec)); err != nil {
 				v.Status = "error"
 				v.Error = "创建未完成，可以重试启动或删除实例"
 			} else {
 				v.Status = "stopped"
+				v.ShutdownPending = false
 				v.Error = ""
 				ctx, cancel := context.WithTimeout(m.ctx, 10*time.Second)
 				snaps, err := vm.Snapshots(ctx, spec)
@@ -174,6 +181,7 @@ func (m *Manager) State() State {
 		x.Snapshots = append([]Snapshot{}, v.Snapshots...)
 		if st, err := os.Stat(vm.DiskPath(m.spec(x))); err == nil {
 			x.UsedBytes = int64(st.Sys().(*syscall.Stat_t).Blocks) * 512
+			x.SetupStopAvailable = x.Status == "running" && st.Size() <= 2<<20 && m.setupMedia(x)
 		}
 		if !x.ISO {
 			x.SSHCommand = "ssh " + strings.Join(m.sshArgs(x, true), " ")
@@ -252,6 +260,7 @@ func (m *Manager) watch() {
 					}
 					if !live {
 						current.Status = "stopped"
+						current.ShutdownPending = false
 						current.Error = ""
 						_ = m.save(current)
 						m.audit("guest-stop", v.ID, "ok")

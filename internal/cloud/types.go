@@ -22,7 +22,7 @@ import (
 	"meadowvm/internal/vm"
 )
 
-const Version = "0.4.0-preview"
+const Version = "0.4.1-preview"
 
 type Host struct {
 	WindowsAccelerator  string `json:"windowsAccelerator"`
@@ -77,20 +77,22 @@ type Snapshot struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 type Instance struct {
-	WindowsNIC    string `json:"windowsNIC,omitempty"`
-	DriverImageID string `json:"driverImageId,omitempty"`
-	SecureBoot    bool   `json:"secureBoot"`
-	Setup         string `json:"setup,omitempty"`
-	SetupMessage  string `json:"setupMessage,omitempty"`
-	PayloadBytes  int64  `json:"payloadBytes"`
-	ISO           bool   `json:"iso"`
-	Windows       bool   `json:"windows"`
-	MediaAttached bool   `json:"mediaAttached"`
-	epoch         uint64
-	disks         []vm.Volume
-	Network       string    `json:"network"`
-	Ports         []vm.Port `json:"ports"`
-	Standalone    bool      `json:"standalone,omitempty"`
+	SetupStopAvailable bool   `json:"setupStopAvailable,omitempty"`
+	ShutdownPending    bool   `json:"shutdownPending,omitempty"`
+	WindowsNIC         string `json:"windowsNIC,omitempty"`
+	DriverImageID      string `json:"driverImageId,omitempty"`
+	SecureBoot         bool   `json:"secureBoot"`
+	Setup              string `json:"setup,omitempty"`
+	SetupMessage       string `json:"setupMessage,omitempty"`
+	PayloadBytes       int64  `json:"payloadBytes"`
+	ISO                bool   `json:"iso"`
+	Windows            bool   `json:"windows"`
+	MediaAttached      bool   `json:"mediaAttached"`
+	epoch              uint64
+	disks              []vm.Volume
+	Network            string    `json:"network"`
+	Ports              []vm.Port `json:"ports"`
+	Standalone         bool      `json:"standalone,omitempty"`
 	Request
 	ID         string     `json:"id"`
 	SSHPort    int        `json:"sshPort"`

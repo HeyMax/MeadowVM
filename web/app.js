@@ -637,6 +637,19 @@ function home() {
 function vmButton(v, action, label, glyph, cls = 'btn') {
   return mutate(button(action, label, glyph, cls, v.id));
 }
+function shutdownHelp(v, inDesktop = false) {
+  const actions = div('actions');
+  if (graphical(v) && !inDesktop) actions.append(link(hrefVM(v, 'desktop'), 'btn compact', icon('auto'), '查看桌面'));
+  if (v.setupStopAvailable) actions.append(vmButton(v, 'stop-setup', '退出安装并关机', 'stop', 'btn compact'));
+  else actions.append(vmButton(v, 'stop', '重试关机', 'stop', 'btn compact'));
+  actions.append(vmButton(v, 'force-stop', '强制关机…', 'stop', 'btn compact danger'));
+  const guide = v.windows && v.mediaAttached
+    ? '安装程序可能忽略电源按钮。请先检查桌面，正在安装或更新时请继续等待。'
+    : v.windows ? '请在 Windows 开始菜单中关机。若正在更新，请等待更新完成。'
+    : '请检查系统是否正在保存工作或等待确认。';
+  return div('shutdown-help',
+    div('row-title', el('strong', '', v.error), sub(guide)), actions);
+}
 function instanceRow(v) {
   const img = getImage(v.imageId);
   const row = div(
@@ -667,7 +680,7 @@ function instanceRow(v) {
   open.title = '查看详情';
   row.append(div('actions row-actions', primary, open));
   if (v.status === 'creating' && imageInFlight(img)) row.append(imageProgress(img));
-  if (v.error) row.append(div('inline-error', v.error));
+  if (v.error) row.append(v.shutdownPending && v.status === 'running' ? shutdownHelp(v) : div('inline-error', v.error));
   if (v.workstation && v.setup === 'error') {
     row.append(div('inline-error', v.setupMessage || '桌面安装中断，可到桌面页重试。'));
   }
@@ -1254,7 +1267,7 @@ function detail(v, tab, currentLog) {
       div('identity', div('glyph', icon('box')), div('row-title', title(v.name), vmStatus(v))),
       ctas,
     ),
-    v.error ? note(v.error) : null,
+    v.error ? (v.shutdownPending && v.status === 'running' ? shutdownHelp(v, tab === 'desktop') : note(v.error)) : null,
     v.status === 'creating' && imageInFlight(img) ? imageProgress(img) : null,
     nav,
     v.workstation && tab !== 'desktop' && setupPanel(v, tab),
@@ -1766,6 +1779,26 @@ function confirmAction(v, action, sid) {
     return;
   }
   const name = '「' + v.name + '」', snapName = '「' + snap?.name + '」';
+  if (v.setupStopAvailable && (action === 'stop' || action === 'stop-setup')) {
+    const useSetup = el('input');
+    useSetup.type = 'checkbox';
+    useSetup.name = 'exitInstaller';
+    useSetup.checked = true;
+    const form = div('form-content',
+      el('label', 'consent', useSetup, '退出 Windows 安装程序并正常关机'),
+      sub('仅适用于语言、键盘或版本选择页。将核对安装画面和磁盘状态，通过 Shift + F10 运行 wpeutil shutdown。安装进度不会保留，操作时请勿输入。'),
+      sub('取消勾选可仅发送普通电源请求。两种方式都不会强制断电。'));
+    showForm('关闭 ' + name + '？', form, '确认关机', () => {
+      const current = getVM(v.id);
+      if (current?.status !== 'running' || (useSetup.checked && !current.setupStopAvailable)) {
+        formError('主机状态已改变，请重新检查桌面。');
+        return;
+      }
+      if (useSetup.checked) send(apiVM(v) + '/stop-setup', {confirmInstance:v.id}, '正在核对安装环境并关机');
+      else send(apiVM(v) + '/stop', {}, '已发送普通关机请求');
+    });
+    return;
+  }
   const settings = {
     eject: [
       '永久卸载安装盘？',
@@ -1954,6 +1987,7 @@ document.addEventListener('click', (event) => {
       if (v) snapshot(v);
       break;
     case 'eject':
+    case 'stop-setup':
     case 'stop':
     case 'restart':
     case 'delete':
@@ -2166,6 +2200,7 @@ async function refreshEvents() {
     'start': '启动云主机',
     'stop': '关闭云主机',
     'force-stop': '强制关机',
+    'stop-setup': '退出 Windows 安装并关机',
     'restart': '重启云主机',
     'configure': '调整规格与网络',
     'configure-isolated': '更新配置 · 隔离网络',

@@ -2521,3 +2521,18 @@ dialog form {
     margin-top: 5px;
   }
 }
+
+.shutdown-help {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, #dd9a38 12%, var(--paper));
+  font-size: 13px;
+}
+.shutdown-help .row-title { flex: 1 1 300px; white-space: normal; overflow-wrap: anywhere; }
+.shutdown-help .actions { flex-wrap: wrap; }

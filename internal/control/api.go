@@ -369,6 +369,15 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = a.Cloud.Snapshot(id, "restore", parts[3])
 		case len(parts) == 3 && r.Method == "POST":
 			switch parts[2] {
+			case "stop-setup":
+				var consent struct {
+					Confirmed string `json:"confirmInstance"`
+				}
+				if admin || body(r, &consent) != nil || consent.Confirmed != id {
+					fail(w, 403, "请在控制台确认目标安装程序")
+					return
+				}
+				err = a.Cloud.Action(id, "stop-setup")
 			case "start", "stop", "force-stop", "restart":
 				err = a.Cloud.Action(id, parts[2])
 			}

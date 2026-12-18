@@ -117,6 +117,13 @@ func (m *Manager) Create(r Request) (Instance, error) {
 	m.queue(v, "create", Snapshot{})
 	return *v, nil
 }
+
+// Match the one installer whose text layout has been verified. The disk
+// and current setup screen are independently verified at execution time.
+func (m *Manager) setupMedia(v Instance) bool {
+	const zhCN = "cd573df724862300895d0f5d0836e663756d22cc4e964c752efdc05b4fc09e8b"
+	return v.Windows && v.ISO && v.MediaAttached && m.media[v.ImageID].SHA256 == zhCN
+}
 func (m *Manager) Action(id, op string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -144,7 +151,10 @@ func (m *Manager) Action(id, op string) error {
 			return err
 		}
 		v.Status = "starting"
-	case "stop", "restart", "force-stop":
+	case "stop", "restart", "force-stop", "stop-setup":
+		if op == "stop-setup" && !m.setupMedia(*v) {
+			return vm.ErrNotSetup
+		}
 		if !live {
 			return errors.New("云主机未运行")
 		}
@@ -265,6 +275,7 @@ func (m *Manager) boot(ctx context.Context, v Instance) error {
 func (m *Manager) queue(v *Instance, op string, snap Snapshot) {
 	v.Ready = false
 	v.Error = ""
+	v.ShutdownPending = false
 	v.epoch++
 	item := *v
 	item.disks = m.attached(v.ID)
@@ -279,6 +290,8 @@ func (m *Manager) queue(v *Instance, op string, snap Snapshot) {
 		switch op {
 		case "create", "start":
 			err = m.boot(ctx, item)
+		case "stop-setup":
+			err = vm.StopSetup(ctx, s)
 		case "stop", "force-stop", "restart":
 			err = vm.Stop(ctx, s, op == "force-stop")
 			if err == nil && op == "restart" {
@@ -291,6 +304,9 @@ func (m *Manager) queue(v *Instance, op string, snap Snapshot) {
 		live, stateErr := vm.State(s)
 		if err == nil {
 			err = stateErr
+		}
+		if (op == "stop" || op == "stop-setup") && !live && stateErr == nil && errors.Is(err, vm.ErrPowerPending) {
+			err = nil
 		}
 		if err == nil && (op == "create" || op == "start" || op == "restart") && !live {
 			err = errors.New("虚拟机启动后已退出，请检查日志")
@@ -318,6 +334,7 @@ func (m *Manager) queue(v *Instance, op string, snap Snapshot) {
 		outcome := "ok"
 		if err != nil {
 			v.Error = err.Error()
+			v.ShutdownPending = live && (errors.Is(err, vm.ErrPowerPending) || errors.Is(err, vm.ErrNotSetup) || errors.Is(err, vm.ErrSetupInput))
 			outcome = "failed"
 		}
 		if e := m.save(v); e != nil {
