@@ -229,7 +229,7 @@ var secret = regexp.MustCompile("(?i)(?:sk-[a-z0-9_-]{12,}|gh[pousr]_[a-z0-9_-]{
 func (a *Assistant) understand(ctx context.Context, q Message, s cloud.State, prior *Intent) (Intent, error) {
 	sText := normalize(q.Text)
 	rule := offline(q.Text, prior)
-	if q.Provider == "local" {
+	if q.Provider == "local" || rule.Action == "access" {
 		return rule, nil
 	}
 	var choice brain.Provider

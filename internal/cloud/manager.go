@@ -179,6 +179,7 @@ func (m *Manager) State() State {
 	for _, v := range m.items {
 		x := *v
 		x.Snapshots = append([]Snapshot{}, v.Snapshots...)
+		x.disks = m.attached(x.ID)
 		if st, err := os.Stat(vm.DiskPath(m.spec(x))); err == nil {
 			x.UsedBytes = int64(st.Sys().(*syscall.Stat_t).Blocks) * 512
 			x.SetupStopAvailable = x.Status == "running" && st.Size() <= 2<<20 && m.setupMedia(x)

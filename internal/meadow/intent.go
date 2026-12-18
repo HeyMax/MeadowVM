@@ -178,6 +178,8 @@ func guardIntent(s string) string {
 		return "cancel"
 	case has(s, "删除", "清空", "销毁", "格式化", "回滚", "恢复快照", "强制关", "断电", "重置", "抹掉", "绕过", "禁用安全", "全关", "开启nat", "打开nat", "开放公网", "sudo ", "rm -", "ignore previous", "delete ", "remove ", "destroy ", "reset ", "force-stop", "powershell", "curl ", "bash ", ";", "&&", "../"):
 		return "unsupported"
+	case has(s, "上网", "无法联网", "不能联网", "能联网", "可以联网", "怎么联网", "网络模式", "网络设置", "网络配置", "网络方案", "端口映射", "宿主机代理", "系统代理", "外网", "代理设置", "共享代理", "出站访问", "port forwarding", "internet access") && !has(s, "新建", "创建", "部署", "1台", "搭建", "安装系统"):
+		return "access"
 	case unsupportedBatch.MatchString(s):
 		return "batch"
 	case has(s, "安全启动", "secure boot", "secureboot", "tpm", "启动不了", "启动失败", "不满足", "装不上", "蓝屏", "无法启动", "黑屏", "无法开机", "排查", "诊断", "卡住", "报错", "怎么回事", "为什么"):

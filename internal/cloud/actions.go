@@ -127,64 +127,67 @@ func (m *Manager) setupMedia(v Instance) bool {
 func (m *Manager) Action(id, op string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	_, err := m.actionLocked(id, op)
+	return err
+}
+func (m *Manager) actionLocked(id, op string) (<-chan error, error) {
 	v := m.items[id]
 	if v == nil {
-		return ErrMissing
+		return nil, ErrMissing
 	}
 	if v.Setup == "installing" && op != "force-stop" {
-		return errors.New("正在安装桌面，请稍候")
+		return nil, errors.New("正在安装桌面，请稍候")
 	}
 	if transient(v.Status) {
-		return errors.New("有操作正在进行，请稍后再试")
+		return nil, errors.New("有操作正在进行，请稍后再试")
 	}
 	s := m.spec(*v)
 	live, err := vm.State(s)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	switch op {
 	case "start":
 		if live {
-			return errors.New("云主机已在运行")
+			return nil, errors.New("云主机已在运行")
 		}
 		if err = m.admit(v.Request, id); err != nil {
-			return err
+			return nil, err
 		}
 		v.Status = "starting"
 	case "stop", "restart", "force-stop", "stop-setup":
 		if op == "stop-setup" && !m.setupMedia(*v) {
-			return vm.ErrNotSetup
+			return nil, vm.ErrNotSetup
 		}
 		if !live {
-			return errors.New("云主机未运行")
+			return nil, errors.New("云主机未运行")
 		}
 		v.Status = "stopping"
 	case "delete":
 		if len(m.attached(id)) > 0 {
-			return errors.New("请先卸载所有数据盘")
+			return nil, errors.New("请先卸载所有数据盘")
 		}
 		if live {
-			return errors.New("请先关闭云主机再删除")
+			return nil, errors.New("请先关闭云主机再删除")
 		}
 		// Move only the verified instance directory out of the inventory atomically.
 		staged := filepath.Join(m.dir, ".deleted-"+v.ID+"-"+Token(4))
 		if err = os.Rename(s.Dir, staged); err != nil {
-			return err
+			return nil, err
 		}
 		delete(m.items, id)
 		_ = os.Remove(filepath.Join(m.dir, "setup-"+id+".log"))
 		err = os.RemoveAll(staged)
 		if err != nil {
 			m.audit(op, id, "cleanup-failed")
-			return err
+			return nil, err
 		}
 		m.audit(op, id, "ok")
-		return nil
+		return nil, nil
 	default:
-		return ErrMissing
+		return nil, ErrMissing
 	}
-	m.queue(v, op, Snapshot{})
-	return nil
+	return m.queue(v, op, Snapshot{}), nil
 }
 func (m *Manager) Snapshot(id, op, value string) error {
 	m.mu.Lock()
@@ -272,7 +275,8 @@ func (m *Manager) boot(ctx context.Context, v Instance) error {
 	}
 	return vm.Start(ctx, s)
 }
-func (m *Manager) queue(v *Instance, op string, snap Snapshot) {
+func (m *Manager) queue(v *Instance, op string, snap Snapshot) <-chan error {
+	result := make(chan error, 1)
 	v.Ready = false
 	v.Error = ""
 	v.ShutdownPending = false
@@ -339,8 +343,12 @@ func (m *Manager) queue(v *Instance, op string, snap Snapshot) {
 		}
 		if e := m.save(v); e != nil {
 			v.Error = "元数据写入失败：" + e.Error()
+			err = errors.New(v.Error)
 			outcome = "failed"
 		}
 		m.audit(op, item.ID, outcome)
+		result <- err
+		close(result)
 	}()
+	return result
 }

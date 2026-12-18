@@ -1,0 +1,89 @@
+name: Disposable Linux guest lab
+
+on:
+  workflow_dispatch:
+    inputs:
+      allow_lab:
+        description: Authorize two disposable Linux guests on a fresh GitHub-hosted runner
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: meadowvm-disposable-linux-lab
+  cancel-in-progress: false
+
+jobs:
+  linux-lab:
+    if: github.event_name == 'workflow_dispatch' && inputs.allow_lab && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 38
+    steps:
+      - name: Require a disposable GitHub-hosted Linux x86-64 runner
+        env:
+          LAB_RUNNER: ${{ runner.environment }}
+        run: |
+          set -euo pipefail
+          [[ "$LAB_RUNNER" == github-hosted && "$(uname -sm)" == 'Linux x86_64' && "$(id -u)" != 0 ]]
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - name: Prepare QEMU and host utilities
+        timeout-minutes: 6
+        run: |
+          set -euo pipefail
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends \
+            qemu-system-x86 qemu-utils seabios openssh-client python3 \
+            curl ca-certificates iproute2 util-linux
+      - name: Stage pinned inputs, then run with loopback as the only network
+        shell: bash
+        env:
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/meadowvm-ci.XXXXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          [[ "$work" != /tmp/* && "$GITHUB_WORKSPACE" != /tmp/* ]]
+          go build -mod=readonly -trimpath -o "$work/meadowvm" ./cmd/meadowvm
+          go mod verify
+          image="$work/alpine-3.25.1-amd64.qcow2"
+          curl -q --proto '=https' -fsS --connect-timeout 12 --max-time 210 \
+            --retry 1 --max-filesize 172359680 \
+            'https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/cloud/alpine-3.25.1-x86_64-cloudinit-r0.qcow2' \
+            -o "$image"
+          printf '%s  %s\n' d4b629ff291d20b96d4d8a2bd136bdd355faee3e48fe4352926f68c2a8503c58 "$image" | sha256sum --check --status
+          python3 -I -B scripts/check-catalog.py --offline --id alpine-3.25.1 --arch amd64 --cache "$work" --require-cache
+
+          # No changes to /dev/kvm, group membership, host networking or resolver.
+          # Only this process tree may inherit the device's existing kvm group.
+          uid=$(id -u)
+          gid=$(id -g)
+          groups=$gid
+          if [[ -c /dev/kvm && "$(stat -c %G /dev/kvm)" == kvm ]]; then
+            kvmgid=$(stat -c %g /dev/kvm)
+            if [[ "$kvmgid" != 0 && "$kvmgid" != "$gid" ]]; then
+              groups="$gid,$kvmgid"
+            fi
+          fi
+          # Only system utilities run as root. The lab is unprivileged PID 1.
+          # Killing unshare, including on timeout, tears down all guest processes.
+          sudo -n timeout --kill-after=25s 24m unshare --net --mount --propagation private \
+            --pid --fork --kill-child --mount-proc /bin/sh -eu -c '
+              ip link set dev lo up
+              # MeadowVM requires at least 2 GiB free at admission. The tmpfs
+              # limit is not preallocated, and the guest disks are sparse.
+              mount -t tmpfs -o nodev,nosuid,noexec,mode=1777,size=4g tmpfs /tmp
+              exec setpriv --reuid="$1" --regid="$2" --groups="$3" --no-new-privs -- \
+                /usr/bin/env -i PATH=/usr/local/bin:/usr/bin:/bin LC_ALL=C \
+                MEADOWVM_DISPOSABLE_LINUX_LAB=yes /usr/bin/python3 -I -B "$4" \
+                --disposable --binary "$5" --image "$6"
+            ' lab "$uid" "$gid" "$groups" "$GITHUB_WORKSPACE/scripts/linux-lab.py" "$work/meadowvm" "$image"

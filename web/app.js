@@ -264,6 +264,7 @@ async function api(path, body, method = 'GET', timeout = method === 'GET' ? 9000
   return json;
 }
 function logout() {
+  batchUI.reset();
   globalThis.AgentHub?.clear();
   globalThis.MeadowUI?.clear();
   closeDesktop();
@@ -352,6 +353,7 @@ function refresh(manual = false) {
   }).catch((e) => {
     if (loggedOut) return;
     connected = false;
+    batchUI.sync();
     globalThis.MeadowUI?.sync();
     globalThis.AgentHub?.sync();
     qs('#nav-create').disabled = true;
@@ -377,6 +379,7 @@ function render() {
   syncMac();
   const { host, images, instances, media } = state;
   const r = route(), actual = getVM(r.id);
+  batchUI.sync();
   if (pendingCreation && (Date.now() >= pendingCreation.expires || getVM(pendingCreation.vm.id))) {
     pendingCreation = null;
   }
@@ -476,6 +479,14 @@ function render() {
     ? events()
     : detail(vm, r.tab, currentLog);
   main.replaceChildren(content);
+  if (r.page === 'home') {
+    batchUI.sync();
+    if (!dialog.open && focus?.matches?.('[data-batch-vm],#batch-all,[data-batch-operation]')) {
+      const next = [...main.querySelectorAll('[data-batch-vm],#batch-all,[data-batch-operation]')]
+        .find(n => n.dataset.batchVm===focus.dataset.batchVm && n.id===focus.id && n.dataset.batchOperation===focus.dataset.batchOperation);
+      next?.focus({preventScroll:true});
+    }
+  }
   if (r.page === 'images' && scrollWindows) {
     scrollWindows = false;
     qs('#os-windows')?.scrollIntoView({ block: 'start' });
@@ -525,10 +536,594 @@ function mutate(b) {
   b.dataset.mutate = '1';
   return b;
 }
+// Batch decisions are bound to the IDs the user can see. Selection and
+// unconfirmed previews never persist. Only the service owns execution.
+const batchUI = (() => {
+  const max = 32;
+  const labels = new Map([
+    ['start', '启动'],
+    ['stop', '正常关机'],
+    ['restart', '重启'],
+  ]);
+  const stages = {
+    eligible: ['将执行', 'ready'],
+    skipped: ['跳过', ''],
+    queued: ['排队中', ''],
+    running: ['执行中', 'starting'],
+    succeeded: ['成功', 'ready'],
+    failed: ['失败', 'error'],
+  };
+  const checked = new Set(),
+    folded = new Map(),
+    history = new Map(),
+    scroll = new Map();
+  const marker = 'meadowvm.batch-history';
+  let selecting = false,
+    looking = false,
+    revision = 0,
+    currentPreview;
+  let loaded = false,
+    loading = false,
+    timer,
+    unavailable = false;
+  const online = () => !!state && connected && !loggedOut && !document.hidden;
+  const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,128}$/.test(id);
+  const active = () => route().page === 'home';
+  const count = (job, status) => job.items.filter((i) => i.status === status).length;
+  const selected = () => state.instances.filter((v) => matches(v) && checked.has(v.id));
+  function matches(v) {
+    const text = [v.name, imageName(v), v.sshPort, v.id].join(' ').toLowerCase();
+    return (
+      text.includes(term.trim().toLowerCase()) &&
+      (!filter ||
+        v.status === filter ||
+        (filter === 'busy' && !['running', 'stopped', 'error'].includes(v.status)))
+    );
+  }
+  function changeMode(on, ids = []) {
+    revision++;
+    looking = false;
+    selecting = on;
+    checked.clear();
+    for (const id of ids) checked.add(id);
+    viewKey = null;
+  }
+  function invalidate(reason) {
+    if (!currentPreview) return;
+    const { node, expire } = currentPreview;
+    clearTimeout(expire);
+    currentPreview = null;
+    if (reason && node.isConnected && dialog.open) {
+      dialog.querySelector('[type=submit]').disabled = true;
+      formError(reason);
+    }
+  }
+  function empty() {
+    if (selecting) changeMode(false);
+  }
+  function reset() {
+    changeMode(false);
+    invalidate();
+    clearTimeout(timer);
+    history.clear();
+    scroll.clear();
+    folded.clear();
+    loaded = false;
+    writeStorage('sessionStorage', marker, null);
+  }
+  function navigate() {
+    if (!active()) {
+      changeMode(false);
+      invalidate();
+    }
+  }
+  function checkBox(text) {
+    const box = el('input', 'batch-checkbox');
+    box.type = 'checkbox';
+    box.setAttribute('aria-label', text);
+    return box;
+  }
+  function selectable(v) {
+    const box = checkBox('选择 ' + v.name);
+    box.dataset.batchVm = v.id;
+    box.addEventListener('change', () => {
+      if (box.checked && checked.size < max) checked.add(v.id);
+      else checked.delete(v.id);
+      revision++;
+      updateBar();
+    });
+    return el(
+      'label',
+      'row instance batch-choice',
+      div(
+        'identity',
+        box,
+        div('row-title', el('strong', 'ellipsis', v.name), span('muted ellipsis', imageName(v))),
+      ),
+      div(
+        'row-spec',
+        span('', v.cpus + ' 核 · ' + mem(v.memoryMiB)),
+        span('muted', gib(v.diskGiB) + ' 系统盘'),
+      ),
+      vmStatus(v),
+      v.shutdownPending && el('small', 'batch-caution', '关机待处理，请退出多选后检查。'),
+      !v.shutdownPending && v.error && el('small', 'batch-caution', v.error),
+    );
+  }
+  function updateBar(container = main) {
+    const all = container.querySelector('#batch-all');
+    if (!all) return;
+    const boxes = [...container.querySelectorAll('[data-batch-vm]')];
+    const n = checked.size;
+    all.checked = n > 0 && n === boxes.length;
+    all.indeterminate = n > 0 && n !== boxes.length;
+    all.disabled = !boxes.length || boxes.length > max || looking || actionBusy;
+    for (const b of boxes) {
+      b.checked = checked.has(b.dataset.batchVm);
+      b.disabled = looking || actionBusy || (!b.checked && n >= max);
+    }
+    container.querySelector('.batch-count').textContent = '已选 ' + n + ' / ' + boxes.length + ' 台';
+    container.querySelector('.batch-all-label').textContent =
+      boxes.length > max ? '最多选 32 台' : '全选当前结果';
+    all.parentElement.title =
+      boxes.length > max ? '先筛选到 32 台以内，即可全选。' : '只选择当前显示的云主机';
+    for (const b of container.querySelectorAll('[data-batch-operation]')) {
+      b.disabled = !n || looking || actionBusy || !connected;
+    }
+    const clear = container.querySelector('[data-action=batch-clear]');
+    clear.hidden = !n;
+    clear.disabled = looking || actionBusy;
+  }
+  function rows(container, matches) {
+    const visible = new Set(matches.map((v) => v.id));
+    for (const id of checked) {
+      if (!visible.has(id)) {
+        checked.delete(id);
+        revision++;
+      }
+    }
+    const list = div('batch-rows', ...matches.map((v) => (selecting ? selectable(v) : instanceRow(v))));
+    if (!matches.length)
+      list.append(
+        div('center no-match', '没有匹配的云主机', button('reset-filter', '清除筛选', null, 'plain')),
+      );
+    if (!selecting) {
+      container.replaceChildren(list);
+      return;
+    }
+    const all = checkBox('全选当前结果');
+    all.id = 'batch-all';
+    all.addEventListener('change', () => {
+      checked.clear();
+      if (all.checked && matches.length <= max) for (const v of matches) checked.add(v.id);
+      revision++;
+      updateBar(container);
+    });
+    const controls = div('actions batch-actions');
+    for (const [action, label] of labels) {
+      const btn = button(
+        'batch-' + action,
+        label,
+        { start: 'play', stop: 'stop', restart: 'refresh' }[action],
+        'btn compact',
+      );
+      btn.dataset.batchOperation = action;
+      btn.onclick = () => preview(action);
+      controls.append(btn);
+    }
+    const clear = button('batch-clear', '清空', null, 'text-link');
+    clear.onclick = () => {
+      checked.clear();
+      revision++;
+      updateBar(container);
+    };
+    const bar = div(
+      'batch-bar',
+      div('batch-pick', el('label', '', all, span('batch-all-label')), span('batch-count'), clear),
+      controls,
+    );
+    bar.setAttribute('role', 'group');
+    bar.setAttribute('aria-label', '批量操作');
+    container.replaceChildren(bar, list);
+    updateBar(container);
+  }
+  function toggle() {
+    const b = button(
+      'batch-mode',
+      selecting ? '退出多选' : '批量操作',
+      selecting ? 'close' : 'check',
+      'btn batch-mode',
+    );
+    b.setAttribute('aria-pressed', String(selecting));
+    b.onclick = () => {
+      changeMode(!selecting);
+      render();
+      qs('[data-action=batch-mode]')?.focus({ preventScroll: true });
+    };
+    return b;
+  }
+  function valid(job, preview = false) {
+    if (
+      !validId(job?.id) ||
+      !labels.has(job.action) ||
+      !Array.isArray(job.items) ||
+      !job.items.length ||
+      job.items.length > max
+    )
+      return false;
+    const allowed = preview
+      ? ['eligible', 'skipped']
+      : ['queued', 'running', 'succeeded', 'failed', 'skipped'];
+    const names = new Set();
+    for (const item of job.items) {
+      if (
+        !validId(item?.id) ||
+        names.has(item.id) ||
+        typeof item.name !== 'string' ||
+        !allowed.includes(item.status)
+      )
+        return false;
+      names.add(item.id);
+    }
+    return preview ? Number.isFinite(Date.parse(job.expiresAt)) : typeof job.done === 'boolean';
+  }
+  function itemRows(job) {
+    const list = div('batch-items');
+    list.tabIndex = 0;
+    list.setAttribute('aria-label', '逐台处理说明');
+    if (!job.items.some((i) => i.status === 'eligible')) {
+      list.addEventListener('scroll', () => {
+        if (list.isConnected) scroll.set(job.id, list.scrollTop);
+      });
+    }
+    for (const item of job.items) {
+      const [label, tone] = stages[item.status];
+      const row = div(
+        'batch-item',
+        div('batch-vm', el('strong', '', item.name), item.message && el('small', '', String(item.message))),
+        status(label, tone),
+      );
+      row.dataset.batchItem = item.id;
+      row.dataset.stage = item.status;
+      list.append(row);
+    }
+    return list;
+  }
+  // Fingerprint only fields that affect the decision; changing disk usage
+  // and SSH readiness should not invalidate an otherwise identical preview.
+  function selectionKey() {
+    return JSON.stringify(
+      selected().map((v) => [
+        v.id,
+        v.name,
+        v.status,
+        v.setup,
+        v.shutdownPending,
+        v.setupStopAvailable,
+        v.mediaAttached,
+        v.error,
+      ]),
+    );
+  }
+  function validatePreview() {
+    if (!currentPreview || actionBusy) return;
+    if (!connected || !active() || !selecting || selectionKey() !== currentPreview.key)
+      invalidate('所选主机或连接状态已变化，请重新预览。');
+  }
+  async function preview(action) {
+    if (!online() || !active() || !selecting || actionBusy || looking || dialog.open || !labels.has(action))
+      return;
+    const targets = selected();
+    if (!targets.length || targets.length > max) return;
+    const ids = targets.map((v) => v.id),
+      key = selectionKey(),
+      stamp = revision;
+    looking = true;
+    updateBar();
+    try {
+      const plan = await api('/api/batches/preview', { action, ids }, 'POST');
+      if (
+        !online() ||
+        !active() ||
+        dialog.open ||
+        !selecting ||
+        stamp !== revision ||
+        key !== selectionKey()
+      ) {
+        if (!loggedOut) toast('选择或主机状态已变化，请重新预览。', true);
+        return;
+      }
+      if (
+        !valid(plan, true) ||
+        plan.action !== action ||
+        plan.items.length !== targets.length ||
+        !plan.items.every((i) => targets.some((v) => v.id === i.id && v.name === i.name))
+      ) {
+        toast('预览与所选主机不一致，已停止。', true);
+        return;
+      }
+      const protectedItem = plan.items.find((item) => {
+        const v = getVM(item.id);
+        return (
+          item.status === 'eligible' &&
+          (v.shutdownPending ||
+            v.setupStopAvailable ||
+            v.mediaAttached ||
+            v.error ||
+            ['installing','waiting','error'].includes(v.setup) ||
+            v.status === 'error' ||
+            v.status !== (action === 'start' ? 'stopped' : 'running'))
+        );
+      });
+      if (protectedItem) {
+        toast('主机需要单独处理，请刷新后再试。', true);
+        return;
+      }
+      const n = count(plan, 'eligible'),
+        skipped = plan.items.length - n;
+      const text = labels.get(action);
+      const node = div(
+        'batch-preview',
+        div(
+          'batch-summary',
+          el('strong', '', '将' + text + ' ' + n + ' 台'),
+          span('muted', '跳过 ' + skipped + ' 台'),
+        ),
+        itemRows(plan),
+        n > 0 &&
+          action !== 'start' &&
+          sub('请先保存工作。只请求正常关机，不强制断电，也不会退出 Windows 安装程序。'),
+        !n && sub('本次没有符合条件的主机。可返回列表调整选择。'),
+      );
+      node.dataset.batchPreview = plan.id;
+      const save = () => {
+        if (actionBusy || currentPreview?.node !== node || !dialog.open || !node.isConnected) return;
+        validatePreview();
+        if (!currentPreview || !n) return;
+        if (!online() || Date.parse(plan.expiresAt) <= Date.now()) {
+          invalidate('预览已失效，请重新选择操作。');
+          return;
+        }
+        invalidate();
+        submit(plan);
+      };
+      showForm('批量' + text, node, n ? '确认' + text + ' ' + n + ' 台' : '没有可执行项', save);
+      const submitter = dialog.querySelector('[type=submit]');
+      const rows = node.querySelector('.batch-items');
+      if (rows.scrollHeight > rows.clientHeight + 1) {
+        node
+          .querySelector('.batch-summary')
+          .append(el('small', '', '共 ' + plan.items.length + ' 台，可滚动查看'));
+      }
+      submitter.disabled = !n;
+      const expire = setTimeout(
+        () => {
+          if (currentPreview?.node === node) invalidate('预览已过期，请重新选择操作。');
+        },
+        Math.max(0, Date.parse(plan.expiresAt) - Date.now()),
+      );
+      currentPreview = { node, expire, key };
+      if (!n) dialog.querySelector('.modal-foot [data-action=cancel]').focus();
+    } catch (e) {
+      if (!loggedOut) toast(e.message, true);
+    } finally {
+      looking = false;
+      updateBar();
+    }
+  }
+  async function submit(plan) {
+    actionBusy = true;
+    for (const b of dialog.querySelectorAll('button')) b.disabled = true;
+    dialog.querySelector('[type=submit]').textContent = '正在提交…';
+    writeStorage('sessionStorage', marker, '1');
+    try {
+      const result = await api('/api/batches/confirm', { id: plan.id }, 'POST');
+      if (loggedOut) return;
+      if (
+        !valid(result) ||
+        result.id !== plan.id ||
+        result.action !== plan.action ||
+        result.items.length !== plan.items.length ||
+        result.items.some((i) => !plan.items.some((p) => p.id === i.id))
+      )
+        throw new Error('未能核对批量操作回执。');
+      remember(result, true);
+      changeMode(false);
+      toast(result.done ? '批量操作已结束，可逐台查看结果。' : '批量操作已提交，可逐台查看进度。');
+    } catch (e) {
+      if (!loggedOut) {
+        loaded = false;
+        toast(e.message + ' 请核对批量记录，不会自动重发。', true);
+      }
+    } finally {
+      actionBusy = false;
+      if (!loggedOut) {
+        dialog.close();
+        render();
+        sync();
+        refresh();
+      }
+    }
+  }
+  function remember(job, open = false) {
+    const prev = history.get(job.id);
+    if (prev?.done && !job.done) return;
+    history.set(job.id, job);
+    if (!folded.has(job.id)) folded.set(job.id, job.done && !open);
+  }
+  function retry(job) {
+    if (!active() || !online() || actionBusy || !job.done) return;
+    const ids = job.items
+      .filter((i) => i.status === 'failed' && getVM(i.id)?.name === i.name)
+      .map((i) => i.id);
+    if (!ids.length) {
+      toast('失败的主机已不在列表中。', true);
+      return;
+    }
+    term = filter = '';
+    changeMode(true, ids);
+    folded.set(job.id, true);
+    render();
+    qs('.batch-bar')?.scrollIntoView({ block: 'nearest' });
+    toast('已重新选中 ' + ids.length + ' 台失败主机，选择操作后会重新预览。');
+  }
+  function card(job) {
+    const done = count(job, 'succeeded'),
+      failed = count(job, 'failed'),
+      skipped = count(job, 'skipped');
+    const detail = el('details', 'batch-card');
+    detail.dataset.batchId = job.id;
+    detail.open = !folded.get(job.id);
+    detail.ontoggle = () => {
+      if (detail.isConnected) folded.set(job.id, !detail.open);
+    };
+    const summary = el(
+      'summary',
+      'batch-head',
+      icon('right'),
+      el('strong', '', '批量' + labels.get(job.action)),
+      status(job.done ? '已结束' : '进行中', job.done ? (failed ? 'error' : 'ready') : 'starting'),
+      span('batch-tally', '成功 ' + done + ' · 失败 ' + failed + ' · 跳过 ' + skipped),
+    );
+    const meter = div('batch-meter');
+    meter.setAttribute('role', 'progressbar');
+    meter.setAttribute('aria-label', '已处理的主机数量');
+    meter.setAttribute('aria-valuenow', String(done + failed + skipped));
+    meter.setAttribute('aria-valuemin', '0');
+    meter.setAttribute('aria-valuemax', String(job.items.length));
+    for (const item of job.items) {
+      const part = span('batch-segment batch-' + item.status);
+      part.title = item.name + ' · ' + stages[item.status][0];
+      meter.append(part);
+    }
+    detail.append(summary, meter, itemRows(job));
+    if (job.done && failed) {
+      const b = button('batch-retry', '重选失败主机', 'refresh', 'btn compact');
+      b.dataset.batchRetry = job.id;
+      b.disabled = actionBusy || !connected;
+      b.onclick = () => retry(job);
+      detail.append(b);
+    }
+    return detail;
+  }
+  function paint() {
+    const box = qs('#batch-report');
+    if (!box) return;
+    const ordered = [...history.values()].reverse();
+    const jobs = ordered.filter((j, i) => !j.done || i < 3);
+    const key = JSON.stringify([jobs, unavailable, actionBusy, connected]);
+    if (box.batchKey === key) return;
+    box.batchKey = key;
+    box.hidden = !jobs.length && !unavailable;
+    box.replaceChildren();
+    if (unavailable) box.append(note('暂时无法读取批量进度，正在重试。'));
+    for (const job of jobs) {
+      const row = card(job);
+      box.append(row);
+      if (scroll.has(job.id) && row.open) row.querySelector('.batch-items').scrollTop = scroll.get(job.id);
+    }
+  }
+  function report() {
+    const node = div('batch-report');
+    node.id = 'batch-report';
+    node.hidden = true;
+    return node;
+  }
+  async function load() {
+    if (!online() || loading) return;
+    const running = [...history.values()].filter((j) => !j.done);
+    if (loaded && !running.length) return;
+    loading = true;
+    clearTimeout(timer);
+    timer = null;
+    try {
+      if (!loaded) {
+        const result = await api('/api/batches');
+        if (loggedOut) return;
+        for (const j of [...(result.batches || [])].reverse())
+          if (valid(j) && !history.has(j.id)) remember(j);
+        loaded = true;
+      } else {
+        for (const task of running) {
+          const job = await api('/api/batches/' + encoded(task.id));
+          if (loggedOut) return;
+          if (!valid(job) || job.id !== task.id || job.action !== task.action)
+            throw new Error('批量回执无效');
+          const wasRunning = !history.get(task.id)?.done;
+          remember(job);
+          if (job.done && wasRunning) {
+            toast(
+              '批量' +
+                labels.get(job.action) +
+                '已结束，成功 ' +
+                count(job, 'succeeded') +
+                ' 台，失败 ' +
+                count(job, 'failed') +
+                ' 台。',
+              !!count(job, 'failed'),
+            );
+            refresh();
+          }
+        }
+      }
+      unavailable = false;
+    } catch {
+      if (!loggedOut) unavailable = true;
+    } finally {
+      loading = false;
+      paint();
+      if (online() && (unavailable || [...history.values()].some((j) => !j.done)))
+        timer = setTimeout(load, unavailable ? 5000 : 1600);
+    }
+  }
+  function sync() {
+    paint();
+    validatePreview();
+    updateBar();
+    if (!online()) return;
+    if (
+      !loaded &&
+      active() &&
+      (selecting || state.instances.length >= 2 || readStorage('sessionStorage', marker))
+    )
+      load();
+    else if (!timer && [...history.values()].some((j) => !j.done)) load();
+  }
+  function wake() {
+    clearTimeout(timer);
+    timer = null;
+    sync();
+  }
+  dialog.addEventListener('close', () => {
+    if (!dialog.open) invalidate();
+  });
+  document.addEventListener('visibilitychange', wake);
+  return {
+    matches,
+    rows,
+    toggle,
+    report,
+    navigate,
+    sync,
+    reset,
+    wake,
+    empty,
+    escape() {
+      if (selecting && active() && !dialog.open) {
+        changeMode(false);
+        render();
+        return true;
+      }
+      return false;
+    },
+  };
+})();
+
 function home() {
   const { host, instances } = state;
   const images = usableImages();
   if (!instances.length) {
+    batchUI.empty();
     const alpine = usableImage(workstationImage);
     const server = images[0];
     const createDesktop = enabled(
@@ -575,7 +1170,7 @@ function home() {
         native,
       ),
     );
-    return div('page empty-page', hero, stats());
+    return div('page empty-page', batchUI.report(),hero, stats());
   }
   const search = el('input');
   search.type = 'search';
@@ -603,28 +1198,20 @@ function home() {
   const update = () => {
     term = search.value;
     filter = select.value;
-    const match = instances.filter((v) => {
-      const all = [v.name, imageName(v), v.sshPort, v.id].join(' ').toLowerCase();
-      return all.includes(term.trim().toLowerCase()) && (!filter || v.status === filter ||
-        (filter === 'busy' && !['running', 'stopped', 'error'].includes(v.status)));
-    });
-    list.replaceChildren(...match.map(instanceRow));
-    if (!match.length) {
-      list.append(
-        div('center no-match', '没有匹配的云主机', button('reset-filter', '清除筛选', null, 'plain')),
-      );
-    }
+    batchUI.rows(list, instances.filter(batchUI.matches));
   };
   search.addEventListener('input', update);
   select.addEventListener('change', update);
   update();
   return div(
-    'page',
+    'page batch-home',
     stats(),
+    batchUI.report(),
     div(
       'list-tools',
       div('search', icon('find'), search),
       select,
+      batchUI.toggle(),
       macState?.available && !macFailure && button('open-mac', 'macOS', 'auto', 'btn compact'),
       enabled(
         button('create', '新建云主机', 'plus', 'btn primary'),
@@ -2012,6 +2599,7 @@ dialog.addEventListener('close', () => {
 });
 document.addEventListener('keydown', (e) => {
   if (e.defaultPrevented || e.target.closest?.('.desktop-screen, #meadow')) return;
+  if (e.key === 'Escape' && batchUI.escape()) return;
   if (e.key === 'Escape' && !dialog.open && smallScreen.matches) setPanel(false);
   if (
     e.key === '/' && !dialog.open && qs('#query') && !e.ctrlKey && !e.altKey && !e.metaKey &&
@@ -2023,6 +2611,7 @@ document.addEventListener('keydown', (e) => {
 });
 globalThis.addEventListener('hashchange', () => {
   const next = route();
+  batchUI.navigate();
   if (remote && (next.tab !== 'desktop' || next.id !== remote.id)) closeDesktop();
   if (dialog.open && !actionBusy) dialog.close();
   globalThis.scrollTo(0, 0);
@@ -2271,24 +2860,24 @@ function canConfigure(v) {
   return v?.status === 'stopped' || v?.status === 'error';
 }
 function networkName(v) {
-  return v.network === 'nat' ? 'NAT · 允许出站' : '隔离 · 禁止出站';
+  return v.network === 'nat' ? '允许联网 · NAT' : '仅本机访问 · 隔离';
 }
 function networkInfo(v, editable) {
   const rows = (v.ports || []).map((p) =>
     div(
       'port-read',
-      el('code', '', '127.0.0.1:' + p.host),
+      command('127.0.0.1:' + p.host),
       icon('arrow'),
-      span('', '云主机 ' + p.guest + ' / TCP'),
+      span('', '虚拟机端口 ' + p.guest + ' / TCP'),
     )
   );
   const explain = v.network === 'nat'
-    ? '允许访问外网、宿主机和局域网。'
+    ? '允许访问外网、宿主机和局域网。实际能否联网取决于客机驱动和上游网络。'
     : v.iso
-    ? '禁止出站。ISO 安装的系统需自行配置网络服务。'
+    ? '可以打开桌面。客机不能主动上网，网络服务需在客机内开启。'
     : rows.length
-    ? '仅开放本机 SSH 和下方映射，禁止出站。'
-    : '仅开放本机 SSH，禁止出站。';
+    ? '可以从本机用 SSH 和下方端口访问。虚拟机不能主动上网。'
+    : '可以从本机用 SSH 连接。虚拟机不能主动上网。';
   const modify = editable &&
     enabled(
       vmButton(v, 'configure', '编辑规格与网络', 'adjust', 'btn compact'),
@@ -2304,6 +2893,14 @@ function networkInfo(v, editable) {
         (v.driverImageId ? '　驱动盘 · ' + (getMedia(v.driverImageId)?.name || '未找到') : '')),
       editable && !canConfigure(v) ? el('small', '', '关机后可以调整 vCPU、内存和网络。') : null,
       rows.length ? div('port-view', ...rows) : null,
+      el('details', 'access-guide',
+        el('summary', '', '怎样上网或打开开发服务？'),
+        div('access-examples',
+          div('', el('strong', '', '下载依赖或更新系统'), sub('关机后点「编辑规格与网络」，选择「允许联网」，保存并启动。Meadow 不会把宿主机的代理设置复制到客机。')),
+          div('', el('strong', '', '从这台电脑预览网页'), sub('保持隔离即可。把本机 18080 映射到虚拟机 80，再在宿主机浏览器打开 http://127.0.0.1:18080。客机服务需要监听网卡地址，不能只监听客机自己的回环地址。')),
+          div('', el('strong', '', '让同事或其他主机访问'), sub('当前端口仅绑定宿主机回环地址，不对局域网开放。NAT 只改变出站权限。')),
+        )),
+
     ),
   );
 }
@@ -2324,8 +2921,8 @@ function configure(v) {
     );
   const mode = el('select');
   mode.name = 'network';
-  mode.add(new Option('隔离网络 · 禁止出站', 'isolated'));
-  mode.add(new Option('NAT · 允许出站', 'nat'));
+  mode.add(new Option('仅本机访问 · 禁止主动上网（隔离）', 'isolated'));
+  mode.add(new Option('允许联网 · 下载和更新（NAT）', 'nat'));
   mode.value = current.network;
   let windowsDevices, nic, driver;
   if (v.windows) {
@@ -2358,6 +2955,20 @@ function configure(v) {
     el('label', 'consent', check, '我信任此镜像和网络，并确认允许出站访问。'),
   );
   const entries = div('port-entries');
+  const portPreview = div('access-preview');
+  portPreview.setAttribute('aria-live', 'polite');
+  function showPorts() {
+    const summary = [];
+    for (const item of entries.children) {
+      const from = item.querySelector('[name=host]'), to = item.querySelector('[name=guest]');
+      if (from.validity.valid && to.validity.valid && from.value && to.value) {
+        summary.push('本机 127.0.0.1:' + from.valueAsNumber + ' → ' + v.name + ' 端口 ' + to.valueAsNumber);
+      }
+    }
+    portPreview.textContent = summary.join('\n');
+    portPreview.hidden = !summary.length;
+  }
+  entries.addEventListener('input', showPorts);
   const add = button('add-port', '添加映射', 'plus', 'btn compact');
   function newPort(data) {
     if (entries.childElementCount >= 4) return;
@@ -2373,6 +2984,7 @@ function configure(v) {
     add.disabled = entries.childElementCount >= 4;
     remove.addEventListener('click', () => {
       row.remove();
+      showPorts();
       add.disabled = false;
       formError('');
       add.focus();
@@ -2380,18 +2992,19 @@ function configure(v) {
     if (!data) host.focus();
   }
   current.ports.forEach(newPort);
+  showPorts();
   add.addEventListener('click', () => newPort());
   const body = div(
     'form-content',
     div('pair-fields', field('vCPU（核）', cpu, cpu.min + '–8'), field('内存（MiB）', ram, ram.min + '–16384')),
     windowsDevices,
-    field('网络', mode),
+    field('虚拟机能否主动上网', mode, '不改宿主机代理、路由或 DNS，也不自动共享代理。'),
     warning,
     div(
       'port-form',
       div('line', el('strong', '', 'TCP 端口映射'), add),
-      el('small', '', '只监听 127.0.0.1，最多 4 条。'),
-      entries,
+      el('small', '', '从本机访问虚拟机里的服务。无需开启联网，最多 4 条。'),
+      entries, portPreview,
     ),
   );
   showForm('编辑「' + v.name + '」', body, '保存配置', () => {

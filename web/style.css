@@ -2536,3 +2536,325 @@ dialog form {
 }
 .shutdown-help .row-title { flex: 1 1 300px; white-space: normal; overflow-wrap: anywhere; }
 .shutdown-help .actions { flex-wrap: wrap; }
+
+/* Cloud-host selection, preview and per-session batch results. */
+.batch-home {
+  container: machine-list / inline-size;
+}
+.batch-home .list-tools {
+  flex-wrap: wrap;
+}
+.batch-home .list-tools .btn {
+  margin-left: 0;
+}
+.batch-home .list-tools .batch-mode {
+  margin-left: auto;
+}
+.batch-mode[aria-pressed='true'] {
+  background: var(--meadow-chip);
+  color: var(--meadow-ink);
+  border-color: var(--meadow-border);
+  box-shadow: none;
+}
+.batch-bar,
+.batch-pick,
+.batch-pick label,
+.batch-summary,
+.batch-head {
+  display: flex;
+  align-items: center;
+}
+.batch-bar {
+  position: sticky;
+  top: 71px;
+  z-index: 1;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  color: var(--meadow-ink);
+  background: var(--meadow-tint);
+  border: 1px solid var(--meadow-border);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+.list:has(> .batch-bar) {
+  border-top: none;
+}
+.batch-pick,
+.batch-pick label {
+  cursor: default;
+  gap: 11px;
+  font-size: 13px;
+}
+.batch-pick label,
+.row.batch-choice {
+  cursor: pointer;
+  user-select: none;
+}
+.batch-pick label:has(:disabled),
+.batch-choice:has(input:disabled) {
+  cursor: default;
+}
+.batch-count,
+.batch-tally,
+.batch-summary {
+  font-variant-numeric: tabular-nums;
+}
+.batch-count {
+  font-weight: 600;
+}
+.batch-checkbox {
+  width: 17px;
+  height: 17px;
+  flex-shrink: 0;
+  margin: 0;
+  padding: 0;
+  border-radius: 4px;
+  appearance: auto;
+  accent-color: var(--accent);
+}
+.batch-checkbox:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.batch-checkbox:enabled {
+  cursor: pointer;
+}
+.row.instance.batch-choice {
+  grid-template-columns: minmax(0, 1.55fr) minmax(105px, 1fr) minmax(83px, 0.65fr);
+  padding-inline: 15px;
+}
+.batch-choice .row-title {
+  min-width: 0;
+}
+.batch-choice > .status {
+  justify-self: end;
+}
+.batch-caution {
+  grid-column: 1 / -1;
+  padding-left: 30px;
+  color: var(--warn);
+  white-space: normal;
+}
+.batch-choice:has(input:enabled):hover {
+  background: var(--soft);
+}
+.batch-choice:has(input:checked) {
+  background: var(--meadow-tint);
+}
+.batch-choice:has(input:disabled:not(:checked)) {
+  opacity: 0.64;
+}
+.batch-report {
+  margin-top: 23px;
+  display: grid;
+  gap: 10px;
+  width: 100%;
+}
+.batch-report:not([hidden]) + .list-tools {
+  margin-top: 19px;
+}
+.batch-card {
+  min-width: 0;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  padding: 0 18px;
+}
+.batch-head {
+  list-style: none;
+  padding: 15px 0;
+  cursor: pointer;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.batch-head::-webkit-details-marker {
+  display: none;
+}
+.batch-head > .icon {
+  width: 15px;
+  height: 15px;
+  color: var(--muted);
+}
+.batch-card[open] > .batch-head > .icon {
+  transform: rotate(90deg);
+}
+.batch-card[open] {
+  padding-bottom: 16px;
+}
+.batch-head .batch-tally {
+  margin-left: auto;
+  font-size: 13px;
+  color: var(--muted);
+}
+.batch-meter {
+  display: flex;
+  gap: 3px;
+  width: 100%;
+  margin-bottom: 6px;
+}
+.batch-segment {
+  flex: 1;
+  min-width: 0;
+  background: var(--hover);
+  height: 6px;
+  border-radius: 5px;
+}
+.batch-succeeded {
+  background: var(--success);
+}
+.batch-failed {
+  background: var(--red);
+}
+.batch-skipped {
+  background: var(--strong);
+}
+.batch-running {
+  background: var(--warn);
+}
+.batch-card .batch-items {
+  max-height: min(45vh, 385px);
+}
+.batch-summary small {
+  font-size: 12px;
+}
+@container machine-list (min-width:620px) {
+  .batch-card .batch-vm {
+    align-items: baseline;
+    grid-template-columns: minmax(120px, 0.85fr) minmax(0, 1.7fr);
+    gap: 16px;
+  }
+}
+.batch-card [data-batch-retry] {
+  margin-top: 9px;
+}
+.batch-items {
+  margin: 6px 0;
+  max-height: min(38vh, 340px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.batch-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 5px 11px 0;
+  border-bottom: 1px solid var(--line);
+}
+.batch-vm {
+  display: grid;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.batch-vm small {
+  white-space: pre-line;
+}
+.batch-item[data-stage='failed'] small {
+  color: var(--red);
+}
+.batch-summary {
+  flex-wrap: wrap;
+  gap: 14px;
+  background: var(--meadow-tint);
+  border-radius: 10px;
+  padding: 11px 13px;
+}
+.batch-summary strong {
+  color: var(--meadow-ink);
+}
+.batch-preview p {
+  font-size: 13px;
+  margin-top: 13px;
+}
+@container machine-list (max-width: 710px) {
+  .batch-home .list-tools {
+    gap: 8px;
+  }
+  .batch-home .list-tools .search {
+    flex: 1 1 calc(100% - 130px);
+    width: auto;
+  }
+  .batch-home .list-tools select {
+    min-width: 105px;
+    order: 0;
+  }
+  .batch-home .list-tools .batch-mode {
+    margin-left: 0;
+  }
+  .batch-home .list-tools .btn.primary {
+    margin-left: auto;
+  }
+  .batch-bar {
+    padding: 11px;
+    gap: 10px;
+  }
+  .batch-pick {
+    width: 100%;
+  }
+  .batch-pick .text-link {
+    margin-left: auto;
+  }
+  .batch-actions {
+    width: 100%;
+    gap: 6px;
+  }
+  .batch-actions .btn.compact {
+    flex: 1;
+    padding: 0 6px;
+  }
+  .batch-card {
+    padding-inline: 13px;
+  }
+  .batch-head {
+    gap: 8px;
+  }
+  .batch-head .batch-tally {
+    margin-left: 23px;
+    flex-basis: 100%;
+  }
+  .row.instance.batch-choice {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 15px 11px;
+    gap: 7px 10px;
+  }
+  .batch-choice > .status {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .batch-choice .row-spec {
+    grid-column: 1/-1;
+    flex-direction: row;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding-left: 30px;
+    font-size: 13px;
+  }
+}
+@container machine-list (max-width: 368px) {
+  .batch-home .list-tools .btn,
+  .batch-home .list-tools .btn.compact {
+    padding-inline: 9px;
+  }
+  .batch-home .list-tools .btn .icon,
+  .batch-actions .btn .icon {
+    display: none;
+  }
+  .batch-pick,
+  .batch-pick label {
+    gap: 7px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 760px) {
+  .batch-bar {
+    top: 60px;
+  }
+}
+
+.access-guide { margin-top: 14px; font-size: 13px; }
+.access-guide summary { color: var(--accent); font-weight: 550; cursor: pointer; }
+.access-examples { display: grid; gap: 13px; padding: 14px; margin-top: 10px; border-radius: 10px; background: var(--soft); }
+.access-examples .muted { margin-top: 3px; line-height: 1.55; overflow-wrap: anywhere; }
+.access-preview { font-size: 12px; line-height: 1.7; margin-top: 8px; overflow-wrap: anywhere; white-space: pre-line; color: var(--accent); }
+.port-read .command { margin: 0; padding: 4px 6px 4px 10px; max-width: 100%; }

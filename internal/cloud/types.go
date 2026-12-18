@@ -22,7 +22,7 @@ import (
 	"meadowvm/internal/vm"
 )
 
-const Version = "0.4.1-preview"
+const Version = "0.5.0-preview"
 
 type Host struct {
 	WindowsAccelerator  string `json:"windowsAccelerator"`

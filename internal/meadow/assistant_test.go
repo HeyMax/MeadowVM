@@ -214,3 +214,22 @@ func TestDetachedContextDoesNotReattachSoleGuest(t *testing.T) {
 		t.Fatal(e, r)
 	}
 }
+
+func TestOfflineAccessAndBatchGuide(t *testing.T) {
+	a, h := newLab(t)
+	h.state.Instances = []cloud.Instance{{ID: "v-000000000012", Status: "running", Request: cloud.Request{Name: "dev-a"}, Network: "isolated"}}
+	for _, q := range []struct{ text, want string }{
+		{"为什么 dev-a 不能上网", "当前配置为隔离"},
+		{"怎么批量关机", "批量操作"},
+		{"怎么配置端口映射", "端口映射"},
+		{"如何共享代理", "不会自动同步"},
+	} {
+		r := ask(t, a, "user", "", q.text)
+		if r.Plan != nil || !strings.Contains(r.Text, q.want) {
+			t.Fatal(q, r)
+		}
+	}
+	if h.count != 0 {
+		t.Fatal("read-only guide changed a guest")
+	}
+}

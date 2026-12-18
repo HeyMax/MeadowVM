@@ -20,6 +20,7 @@ import (
 )
 
 type API struct {
+	batches           *batchService
 	agents            agentHub
 	mac               macGuest
 	assistant         *meadow.Assistant
@@ -32,7 +33,7 @@ type API struct {
 }
 
 func New(c *cloud.Manager, host, key string) *API {
-	return &API{assistant: meadow.New(c), desktops: map[string]desktopGrant{}, Host: host, Cloud: c, Key: key, csrf: cloud.Token(24), tickets: map[string]time.Time{}, sessions: map[string]time.Time{}}
+	return &API{batches: newBatches(c), assistant: meadow.New(c), desktops: map[string]desktopGrant{}, Host: host, Cloud: c, Key: key, csrf: cloud.Token(24), tickets: map[string]time.Time{}, sessions: map[string]time.Time{}}
 }
 func (a *API) issue(store map[string]time.Time, d time.Duration) string {
 	now := time.Now()
@@ -208,6 +209,13 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	switch {
+	case p == "/api/batches" || strings.HasPrefix(p, "/api/batches/"):
+		if admin {
+			fail(w, 403, "批量操作需要在控制台确认")
+			return
+		}
+		a.batches.serve(w, r, ownerKey(bearer))
+		return
 	case p == "/api/agents" || strings.HasPrefix(p, "/api/agents/"):
 		a.agentRoutes(w, r, admin)
 		return

@@ -207,6 +207,23 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 	clarify := func(text string, suggestions ...string) (Reply, *proposal, string, *Intent) {
 		return reply("clarify", text, suggestions...), nil, "", &i
 	}
+	if i.Action == "access" {
+		if i.System == "macos" {
+			return respond(answer("macOS 实验环境的网络单独设置。默认不装网卡，安装时可选 NAT。Meadow 不会读取或同步宿主机代理。", Link{"查看原生面板入口", "#images"}))
+		}
+		info := "仅从宿主机访问开发服务，可以保持隔离并添加端口映射。需要主动联网时，先关机，在概览的「编辑规格与网络」里选择允许联网（NAT）。这也会允许访问宿主机和局域网，不会自动同步宿主代理。"
+		if ok && len(explicit) <= 1 {
+			current := "当前配置为隔离，不能主动上网。"
+			if selected.Network == "nat" {
+				current = "当前配置允许联网（NAT）。这只表示配置，尚未检测连通性。"
+			}
+			for _, p := range selected.Ports {
+				current += fmt.Sprintf("\n宿主机 127.0.0.1:%d → 客机 TCP %d。", p.Host, p.Guest)
+			}
+			return answer(selected.Name+" · "+current+"\n"+info, link(selected, "")), nil, selected.ID, nil
+		}
+		return respond(answer(info, Link{"选择主机", "#home"}))
+	}
 	if i.System == "macos" {
 		if has(q, "windows", "win11", "win 11", "win10") {
 			return respond(answer("Windows 电脑可以通过 MeadowVM Connect 连接一台你有权使用的 Mac。原生 macOS 虚拟机需要在受支持的 Apple 芯片 Mac 上运行。", Link{"查看系统支持", "#images"}))
@@ -246,6 +263,9 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 	case "cancel":
 		return respond(answer("已取消当前草案。正在运行的主机不受影响。"))
 	case "batch":
+		if has(q, "启动", "开机", "关机", "重启", "restart", "stop", "start", "reboot") {
+			return respond(answer("在云主机列表点「批量操作」，选中要处理的主机，再预览启动、正常关机或重启。每批最多 32 台。安装中的主机会跳过。", Link{"打开云主机列表", "#home"}))
+		}
 		return respond(reply("clarify", "请先指定一台机器。对话中每次只操作一个目标，避免误改其他环境。", "列出我的环境"))
 	case "unsupported":
 		return respond(answer("这类操作不通过对话执行。删除、覆盖、强制关机、网络开放和文件选择都需要在对应页面手动处理。", Link{"管理虚拟机", "#home"}))

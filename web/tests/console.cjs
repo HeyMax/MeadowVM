@@ -49,6 +49,45 @@ function fixture() {
   const writes = [], errors = [];
   let saved = null;
   const flags = { expire: false, conflict: false };
+  // Each fixture owns its batch queue. GET only returns confirmed jobs.
+  const batches = {previews:[], confirmed:[], jobs:[],finish:false,short:false,wrong:false,confirmError:false};
+  function previewBatch(data){
+    assert.deepEqual(Object.keys(data).sort(),['action','ids']);
+    assert(['start','stop','restart'].includes(data.action));
+    assert(data.ids.length>0 && data.ids.length<=32);
+    assert.equal(new Set(data.ids).size,data.ids.length);
+    const items=data.ids.map(id=>{
+      const v=state.instances.find(item=>item.id===id);
+      assert(v);
+      const allowed=data.action==='start'?v.status==='stopped':v.status==='running';
+      const reason=v.setupStopAvailable?'Windows 安装程序，请单独处理':
+        v.shutdownPending?'上次关机未完成，请先检查':
+        v.setup==='installing'?'正在安装桌面':
+        v.status==='error'?'请先检查主机异常':!allowed?'当前状态不适用':'';
+      return {id,name:v.name,status:reason?'skipped':'eligible',message:reason};
+    });
+    const plan={id:'batch-'+(batches.previews.length+1),action:data.action,
+      expiresAt:new Date(Date.now()+(batches.short?550:180000)).toISOString(),items};
+    batches.previews.push(plan);
+    return plan;
+  }
+  function progressBatch(job){
+    if(job.done)return job;
+    let first=true;
+    for(const item of job.items){
+      if(item.status==='skipped')continue;
+      if(batches.finish){
+        item.status=item.name==='worker-02'?'failed':'succeeded';
+        item.message=item.status==='failed'?'正常关机超时，虚拟机仍在运行':'云主机已正常关机';
+      }else{
+        item.status=first?'running':'queued';
+        item.message=first?'正在等待客机响应':'等待处理';
+        first=false;
+      }
+    }
+    job.done=batches.finish;
+    return job;
+  }
   async function serve(route) {
     const req = route.request(), uri = new URL(req.url()), url = uri.pathname, method = req.method();
     assert.equal(uri.origin, origin);
@@ -73,6 +112,12 @@ function fixture() {
     assert.equal(req.headers().authorization, 'Bearer test-access');
     if (flags.expire) return route.fulfill({ status: 401, json: { error: 'test: expired' } });
     if (method === 'GET') {
+      if(url==='/api/batches')return route.fulfill({json:{batches:batches.jobs}});
+      if(url.startsWith('/api/batches/')){
+        const job=batches.jobs.find(j=>url==='/api/batches/'+j.id);
+        assert(job,'unknown batch id');
+        return route.fulfill({json:progressBatch(job)});
+      }
       if (url === '/api/agents') return route.fulfill({ json: { clients: [], proposals: [] } });
       if (url === '/api/macos') {
         if (flags.native) return route.fulfill({ json: { available: true, installed: false, running: false } });
@@ -94,6 +139,25 @@ function fixture() {
       assert.fail('Unexpected GET ' + url);
     }
     assert.equal(req.headers()['x-meadowvm-csrf'], state.csrf);
+    if(url==='/api/batches/preview'){
+      assert.equal(method,'POST');
+      const plan=previewBatch(data);
+      if(batches.wrong)plan.items[0].id='v-wrong';
+      return route.fulfill({json:plan});
+    }
+    if(url==='/api/batches/confirm'){
+      assert.equal(method,'POST');
+      const plan=batches.previews.at(-1);
+      assert.deepEqual(data,{id:plan.id});
+      assert(!batches.confirmed.includes(plan.id));
+      assert(plan.items.some(i=>i.status==='eligible'));
+      assert(Date.parse(plan.expiresAt)>Date.now());
+      batches.confirmed.push(plan.id);
+      if(batches.confirmError)return route.fulfill({status:409,json:{error:'预览已失效。'}});
+      const job=JSON.parse(JSON.stringify(plan));
+      batches.jobs.unshift(progressBatch(job));
+      return route.fulfill({json:job});
+    }
     if (url === '/api/images/test-os/import') {
       assert.equal(req.headers()['content-type'], 'application/octet-stream');
       writes.push('POST ' + url);
@@ -368,6 +432,7 @@ function fixture() {
     writes,
     errors,
     flags,
+    batches,
     async handle(route) {
       try {
         await serve(route);
@@ -377,6 +442,211 @@ function fixture() {
       }
     },
   };
+}
+
+async function testBatch(browser) {
+  const { state, flags, writes, batches, handle, errors } = fixture();
+  flags.native = true;
+  const p = await browser.newPage({
+    viewport: { width: 1370, height: 930 },
+    locale: 'zh-CN',
+    reducedMotion: 'reduce',
+    serviceWorkers: 'block',
+  });
+  p.setDefaultTimeout(6000);
+  p.on('pageerror', (e) => errors.push(e));
+  await p.route('**/*', handle);
+  const get = (s) => p.locator(s).first();
+  const action = (op) => get('[data-action=batch-' + op + ']').click();
+  const submit = () => get('dialog [type=submit]').click();
+  const cancel = () => get('dialog .modal-foot [data-action=cancel]').click();
+  const count = () => p.locator('[data-batch-vm]:checked').count();
+  const shot = async (name) => {
+    assert(
+      await p.evaluate(() => document.documentElement.scrollWidth === document.documentElement.clientWidth),
+      name + ' horizontal overflow',
+    );
+    if (output)
+      await p.screenshot({
+        path: path.join(output, name + '.png'),
+        animations: 'disabled',
+        fullPage: !(await get('dialog').isVisible()),
+      });
+  };
+  state.media = [{ id: 'iso-lab', name: 'Windows 11 ARM64', windows: true }];
+  const machine = (name, status, extras = {}) => ({
+    name,
+    id: 'v-' + name,
+    cpus: 2,
+    memoryMiB: 2048,
+    diskGiB: 16,
+    status,
+    ready: true,
+    imageId: 'alpine-3.25.1',
+    createdAt: now,
+    network: 'isolated',
+    ports: [],
+    ...extras,
+  });
+  state.instances = [
+    machine('worker-01', 'running'),
+    machine('worker-02', 'running'),
+    machine('archive', 'stopped'),
+    machine('win-setup', 'running', {
+      imageId: 'iso-lab',
+      windows: true,
+      iso: true,
+      mediaAttached: true,
+      desktop: true,
+      setupStopAvailable: true,
+    }),
+    machine('win-review', 'running', {
+      imageId: 'iso-lab',
+      iso: true,
+      windows: true,
+      shutdownPending: true,
+      error: '需要单独检查关机状态',
+    }),
+    machine('studio', 'running', { workstation: true, setup: 'installing' }),
+    machine('broken', 'error', { error: '系统盘异常' }),
+  ];
+  const sync = async () => {
+    await get('#refresh').click();
+    await get('#refresh:not(.syncing)').waitFor();
+  };
+  try {
+    await p.goto(origin + '/#token=ticket', { waitUntil: 'networkidle' });
+    await action('mode');
+    assert.equal(await p.locator('[data-batch-vm]').count(), 7);
+    assert.equal(
+      await p
+        .locator('main [data-action=force-stop], main [data-action=delete], main [data-action=stop-setup]')
+        .count(),
+      0,
+    );
+    assert(await get('[data-action=batch-stop]').isDisabled());
+    await get('#batch-all').check();
+    assert.equal(await count(), 7);
+    await get('#filter').selectOption('running');
+    assert.equal(await count(), 5);
+    await get('#query').fill('worker');
+    assert.equal(await count(), 2);
+    await get('#query').fill('');
+    await get('#filter').selectOption('');
+    assert.equal(await count(), 2, 'widening filter cannot silently reselect rows');
+    assert(await get('#batch-all').evaluate((e) => e.indeterminate));
+    await action('restart');
+    await get('dialog [data-batch-preview]').waitFor();
+    assert.deepEqual(
+      batches.previews.at(-1).items.map((i) => i.id),
+      ['v-worker-01', 'v-worker-02'],
+    );
+    await cancel();
+    assert.equal(batches.confirmed.length, 0);
+    await action('clear');
+    await get('[data-batch-vm=v-archive]').check();
+    await action('stop');
+    await get('dialog [data-batch-preview]').waitFor();
+    assert(await get('dialog [type=submit]').isDisabled());
+    await cancel();
+    batches.short = true;
+    await action('start');
+    await get('dialog [data-batch-preview]').waitFor();
+    await get('#form-error:not([hidden])').waitFor();
+    assert.match(await get('#form-error').innerText(), /过期/);
+    assert(await get('dialog [type=submit]').isDisabled());
+    await cancel();
+    batches.short = false;
+    batches.wrong = true;
+    await action('start');
+    await p.getByText(/预览与所选主机不一致/).waitFor();
+    assert(!(await get('dialog').isVisible()));
+    batches.wrong = false;
+    await action('start');
+    await get('dialog [data-batch-preview]').waitFor();
+    state.instances[2].status = 'running';
+    await p.evaluate(() => refresh());
+    assert(await get('dialog [type=submit]').isDisabled());
+    await cancel();
+    assert.equal(batches.confirmed.length, 0);
+    state.instances[2].status = 'stopped';
+    await sync();
+    await get('#batch-all').check();
+    if (output) await get('#toast').waitFor({ state: 'hidden', timeout: 8500 });
+    await shot('batch-selection');
+    await action('stop');
+    await get('dialog [data-batch-preview]').waitFor();
+    assert.equal(await p.locator('dialog [data-stage=eligible]').count(), 2);
+    assert.equal(await p.locator('dialog [data-stage=skipped]').count(), 5);
+    assert.match(await get('dialog').innerText(), /Windows 安装程序，请单独处理/);
+    assert.match(await get('dialog').innerText(), /上次关机未完成/);
+    await shot('batch-preview');
+    await p.setViewportSize({ width: 375, height: 820 });
+    await shot('batch-preview-mobile');
+    await cancel();
+    await shot('batch-selection-mobile');
+    await action('stop');
+    await get('dialog [data-batch-preview]').waitFor();
+    await get('dialog [type=submit]').evaluate((b) => {
+      b.click();
+      b.click();
+    });
+    await get('[data-batch-id] [data-stage=running]').waitFor();
+    assert.equal(batches.confirmed.length, 1);
+    assert.equal(await p.locator('[data-batch-vm]').count(), 0);
+    await shot('batch-running-mobile');
+    await p.reload({ waitUntil: 'networkidle' });
+    await get('[data-batch-id] [data-stage=running]').waitFor();
+    batches.finish = true;
+    await get('[data-batch-retry]').waitFor();
+    assert.equal(await p.locator('[data-batch-id] [data-stage=failed]').count(), 1);
+    assert.equal(await p.locator('[data-batch-id] [data-stage=succeeded]').count(), 1);
+    assert.equal(await p.locator('[data-batch-id] [data-stage=skipped]').count(), 5);
+    assert.match(await get('#batch-report').innerText(), /正常关机超时/);
+    await p.setViewportSize({ width: 1320, height: 880 });
+    assert.equal(await get('#batch-report [role=progressbar]').getAttribute('aria-valuenow'), '7');
+    if (output) await get('#toast').waitFor({ state: 'hidden', timeout: 8500 });
+    await shot('batch-result');
+    await get('[data-batch-retry]').click();
+    assert.equal(await count(), 1);
+    assert(await get('[data-batch-vm=v-worker-02]').isChecked());
+    assert.equal(batches.confirmed.length, 1);
+    await action('mode');
+    await action('mode');
+    assert.equal(await count(), 0);
+    state.instances = Array.from({ length: 33 }, (_, i) =>
+      machine('bulk-' + String(i + 1).padStart(2, '0'), 'stopped'),
+    );
+    await sync();
+    await p.locator('[data-batch-vm=v-bulk-33]').waitFor({ state: 'attached' });
+    assert(await get('#batch-all').isDisabled());
+    for (let i = 0; i < 32; i++) await p.locator('[data-batch-vm]').nth(i).check();
+    assert(await get('[data-batch-vm=v-bulk-33]').isDisabled());
+    await action('start');
+    await get('dialog [data-batch-preview]').waitFor();
+    assert.equal(batches.previews.at(-1).items.length, 32);
+    batches.confirmError = true;
+    await submit();
+    await get('dialog').waitFor({ state: 'hidden' });
+    await p.getByText(/请核对批量记录/).waitFor();
+    assert.equal(batches.confirmed.length, 2);
+    await p.keyboard.press('Escape');
+    assert.equal(await p.locator('[data-batch-vm]').count(), 0);
+    await action('mode');
+    await get('[data-batch-vm=v-bulk-02]').check();
+    await get('#nav [href="#host"]').click();
+    await get('#nav [href="#host"][aria-current]').waitFor();
+    await get('#nav [href="#home"]').click();
+    await get('[data-action=batch-mode][aria-pressed=false]').waitFor();
+    assert.equal(await count(), 0);
+    assert.equal(writes.length, 0, 'batch UI must not call individual write routes');
+    console.log(
+      'PASS batch selection, 32-target cap, filter pruning, expiry, stale plan, WinPE exclusion, progress, reload, retry and conflict',
+    );
+  } finally {
+    await p.close();
+    if (errors.length) throw new AggregateError(errors, 'batch browser errors');
+  }
 }
 
 async function test(browser) {
@@ -480,6 +750,10 @@ async function test(browser) {
     await submit();
     await get('.tabs').waitFor();
     await shot('detail');
+    await click('.access-guide summary');
+    assert.match(await get('.access-guide').innerText(), /保持隔离即可/);
+    assert.match(await get('.access-guide').innerText(), /代理/);
+    await shot('access-guide');
     assert.ok(await get('[data-action=configure]').isDisabled());
     assert.ok(await get('[data-action=backup]').isDisabled());
     await tab('ssh');
@@ -521,6 +795,7 @@ async function test(browser) {
     await save.click();
     await page.getByText(/2222 已被占用/).waitFor();
     await get('[name=host]').fill('18080');
+    assert.match(await get('.access-preview').innerText(), /127.0.0.1:18080.*端口 80/);
     await action('add-port');
     await page.locator('[name=host]').nth(1).fill('18080');
     await page.locator('[name=guest]').nth(1).fill('81');
@@ -532,7 +807,7 @@ async function test(browser) {
     for (let i = 0; i < 3; i++) await page.locator('[data-action=remove-port]').last().click();
     await shot('network');
     await submit();
-    await page.getByText('127.0.0.1:18080').waitFor();
+    await page.getByText('127.0.0.1:18080', {exact:true}).waitFor();
     await tab('ssh');
     await get('.network-info').waitFor();
     assert.match(await get('.network-info').innerText(), /允许访问外网/);
@@ -632,7 +907,7 @@ async function test(browser) {
     await guarded('delete-backup', /永久删除/);
     await nav('home');
     await click('main .identity');
-    assert.match(await get('.network-info').innerText(), /禁止出站/);
+    assert.match(await get('.network-info').innerText(), /仅本机访问/);
     assert.equal(await page.locator('.port-read').count(), 0);
     await action('configure');
     await action('add-port');
@@ -1053,7 +1328,8 @@ async function test(browser) {
     browser.version(),
   );
   try {
-    await test(browser);
+    if(!process.env.MEADOWVM_ONLY_BATCH)await test(browser);
+    await testBatch(browser);
   } finally {
     await browser.close();
   }
