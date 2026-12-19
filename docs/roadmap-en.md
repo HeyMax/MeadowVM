@@ -2,11 +2,11 @@
 
 [中文路线图](../ROADMAP.md) · [Share a test](https://github.com/HeyMax/MeadowVM/issues/new?template=field-test.md) · [Suggest a workflow](https://github.com/HeyMax/MeadowVM/issues/new?template=workflow.md) · [Contribute](../CONTRIBUTING.md)
 
-We started with a game, one Mac, and a question. Does the same keypress work in Windows? We want anyone with a laptop to be able to answer questions like that without becoming a virtualization specialist.
+We started with a game, one Mac, and a question. Would the physics and controls of a pachinko game feel right on a player’s computer? We want anyone with a laptop to be able to answer questions like that without becoming a virtualization specialist.
 
 ## What works in the 0.7 preview
 
-- [Windows 11 ARM64 and macOS](0.4.md) reached the desktop on supported Apple silicon. A small offline HTML game ran in Windows. GPU-heavy games and anti-cheat remain unverified.
+- [Windows 11 ARM64 and macOS](0.4.md) reached the desktop on supported Apple silicon. A separate offline HTML fixture verified rendering and input in Windows. The pachinko game, GPU-heavy workloads and anti-cheat remain unverified.
 - [Seven Linux families](images.md) have per-build evidence. Some x86-64 tests used software emulation. A separate Alpine KVM test verified public DNS and HTTPS.
 - [Codex, DeepSeek Harness and Antigravity](agents.md) submitted reviewed plans that resulted in verified Linux logins. Claude Code has configuration instructions only.
 - [Two independent controllers](0.7.md) on one Linux runner exercised SSH placement, image reuse, and a stopped Linux guest transfer. The original stays in place. Never run both copies at once.
