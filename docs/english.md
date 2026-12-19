@@ -1,5 +1,7 @@
 # MeadowVM quick start
 
+Initiated by 阿卜里尔（四川）智能科技有限公司. [Read the roadmap and join the project](roadmap-en.md).
+
 MeadowVM runs QEMU guests on Mac and Linux hosts. The console and API are local to the host. Use a trusted, non-root account. Download the [preview](https://github.com/HeyMax/MeadowVM/releases) for your computer. The Mac app is ad-hoc signed, not notarized. Windows builds are unsigned.
 
 - **Mac** — Unzip the universal release, open MeadowVM and follow the dependency prompt. Homebrew is required for automatic dependency installation. Reopen the app for a fresh login if a browser session expires.

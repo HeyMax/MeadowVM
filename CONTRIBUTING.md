@@ -1,5 +1,7 @@
 # 一起开发 MeadowVM · Contributing
 
+[查看开放方向](ROADMAP.md) · [分享一次试用 / Share a test](https://github.com/HeyMax/MeadowVM/issues/new?template=field-test.md) · [提出一个场景 / Suggest a workflow](https://github.com/HeyMax/MeadowVM/issues/new?template=workflow.md)
+
 欢迎用中文或英文提交问题和小改动。第一次参与可以从复现一个界面问题、完善一个错误提示、验证一种 Linux 镜像或补一条测试开始。架构和扩展示例见[开发地图](docs/architecture.md)。
 
 1. Fork 仓库，从 main 新建分支。一个 PR 尽量解决一个用户问题。涉及磁盘格式、默认权限或新依赖时，先描述兼容和回退方案。

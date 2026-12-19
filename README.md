@@ -1,5 +1,13 @@
 # MeadowVM
 
+**一台电脑，能不能把我做的游戏也放到另一个系统里试一遍？**
+
+这是 MeadowVM 的起点。我们想让普通人也能用好手边的电脑，在不同系统里开发、试用、排错。你可以用界面操作，也可以让 AI 先拟一份方案，再由你决定如何执行。
+
+项目由 **阿卜里尔（四川）智能科技有限公司** 发起，欢迎社区共同开发。自有代码采用 [MIT 许可](LICENSE)。
+
+[下一步想做什么](ROADMAP.md) · [分享一次试用](https://github.com/HeyMax/MeadowVM/issues/new?template=field-test.md) · [提出一个场景](https://github.com/HeyMax/MeadowVM/issues/new?template=workflow.md) · [English roadmap](docs/roadmap-en.md)
+
 **One laptop, multiple development environments.** Tell Meadow what you need, review the proposed changes, and connect to your new environment. Or use the graphical console and MCP directly. The manager runs on macOS and Linux. Windows users can try the WSL 2 launcher or connect to a Mac they are authorized to use.
 
 [Download the preview](https://github.com/HeyMax/MeadowVM/releases) · [English quick start](docs/english.md) · [安全说明](SECURITY.md) · [联网和多宿主机](docs/0.6.md) · [选址与迁移](docs/0.7.md) · [参与共创](CONTRIBUTING.md) · [跨系统验收](docs/0.4.md)
