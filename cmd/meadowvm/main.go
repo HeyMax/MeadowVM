@@ -612,8 +612,14 @@ func serve() error {
 	}
 	shutdown, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
-	_ = browser.Shutdown(shutdown)
-	_ = cli.Shutdown(shutdown)
+	// A stalled upload must not leave a worker blocked on a request body
+	// after the shutdown grace period. This closes HTTP sockets only.
+	if browser.Shutdown(shutdown) != nil {
+		_ = browser.Close()
+	}
+	if cli.Shutdown(shutdown) != nil {
+		_ = cli.Close()
+	}
 	return err
 }
 

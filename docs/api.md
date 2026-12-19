@@ -85,6 +85,14 @@
 
 同一目标同时执行一个任务，发起端最多四个并发。最多保留 128 个任务，完成记录最长保留两小时。管理进程重启会清空记录。
 
+### 运行中的只读文件盘
+
+仅限浏览器会话及其通过 SSH 打开的远端控制台，必须携带 Bearer 与 CSRF。路径为 `/api/instances/{id}/drop`。
+
+- POST 使用 `application/octet-stream` 和准确的 Content-Length。第一行为 UTF-8 JSON 加 LF，最多 64 KiB。提供 instanceId、与清单完全匹配的 createdAt，以及 files 数组，每项含 name 和字节长度 size。紧随其后按清单顺序连接原始文件字节。总计最多 32 项、2 GiB。不可覆盖已挂载盘。
+- DELETE 发送 JSON，instanceId 必须匹配目标。先关闭客机里正在访问盘的应用。
+- 成功返回 200 和 `{"ok":true}`。在 state 中读取 dropAttached、dropBytes、dropCount，零值可省略。设备已挂载到 QEMU 不代表客机已分配盘符。详情见[文件盘指南](0.8.md)。
+
 ### 虚拟机网络
 
 网络只允许 `isolated` 和 `nat`。后者可访问宿主机、局域网和外网。以下例子在继续隔离的同时，将客户机 TCP 80 映射为宿主机 127.0.0.1 的 18080。

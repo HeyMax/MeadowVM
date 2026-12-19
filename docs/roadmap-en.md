@@ -4,9 +4,9 @@
 
 We started with a game, one Mac, and a question. Would the physics and controls of a pachinko game feel right on a player’s computer? We want anyone with a laptop to be able to answer questions like that without becoming a virtualization specialist.
 
-## What works in the 0.7 preview
+## What works in the 0.8 preview
 
-- [Windows 11 ARM64 and macOS](0.4.md) reached the desktop on supported Apple silicon. A separate offline HTML fixture verified rendering and input in Windows. The pachinko game, GPU-heavy workloads and anti-cheat remain unverified.
+- [Windows 11 ARM64 and macOS](0.4.md) reached the desktop on supported Apple silicon. A separate offline HTML fixture verified rendering and input in Windows. A [live USB transfer](0.8.md) delivered an x64 game to Windows. Input and scoring worked with ANGLE software rendering. The default renderer crashed during testing. GPU-heavy workloads and anti-cheat remain unverified.
 - [Seven Linux families](images.md) have per-build evidence. Some x86-64 tests used software emulation. A separate Alpine KVM test verified public DNS and HTTPS.
 - [Codex, DeepSeek Harness and Antigravity](agents.md) submitted reviewed plans that resulted in verified Linux logins. Claude Code has configuration instructions only.
 - [Two independent controllers](0.7.md) on one Linux runner exercised SSH placement, image reuse, and a stopped Linux guest transfer. The original stays in place. Never run both copies at once.

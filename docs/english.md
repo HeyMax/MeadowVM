@@ -19,6 +19,8 @@ meadowvm screenshot game-lab ./frame.png
 meadowvm stop game-lab
 ```
 
+Drop up to 32 files (2 GiB in total) onto a running QEMU desktop. Open the read-only **MEADOWDROP** USB volume in the guest, copy anything you want to keep, close open files and choose **弹出** to eject. Sending to a remote host requires confirmation. This one-way transfer does not expose a host folder or auto-run files. [Details](0.8.md)
+
 The **批量操作** button lets you select up to 32 guests, review exceptions, and start, gracefully stop or restart them. Use a loopback TCP mapping to reach a guest web service without enabling NAT. See the [batch guide](0.5.md).
 
 To manage another computer, install the same release on both machines and run `~/.local/bin/meadowvm up` on the other host. Verify its SSH host key and key-based login as a non-root user. Under **宿主机 → 添加宿主机**, enter its label, actual host name or IP, user and port. Use **刷新** to check inventory and **打开控制台** for a separate remote tab. The remote SSH server must permit forwarding to its local management port. Removing a host closes the connection and keeps its guests. See the [network and host guide](0.6.md).
