@@ -6,6 +6,8 @@
 
 ```sh
 node web/tests/console.cjs
+# 只检查桌面文件拖放和传送
+MEADOWVM_ONLY_DROP=1 node web/tests/console.cjs
 # 只运行批量操作场景
 MEADOWVM_ONLY_BATCH=1 node web/tests/console.cjs
 # 只检查联网启动、多宿主机管理和跨主机任务
@@ -49,10 +51,11 @@ NODE_PATH="$tools_dir/node_modules" MEADOWVM_UI_SCREENSHOTS=.local/ui-smoke node
 - 一键创建 Linux 轻桌面或命令行服务器。键盘切换桌面、服务器、ISO 三种用途。桌面安装等待、安装中、失败后重试及安装完成时，确认当前画面不会被轮询卸载。
 - 自定义 Linux 图形控制台，ISO 拖放、文件选择与导入，Windows 依赖不足时禁用安装，强制图形控制台、最低规格、卸载安装盘及删除。
 - 模拟图形会话、会话失败后重连、全屏轮询、组合键、断开和重连、切换标签释放连接。使用有效及无效的桌面深链接，验证登录票据已被移除。
+- 将模拟文件拖到全屏桌面画布，用选择器发送空文件。用真实浏览器的 Blob 和 XHR 逐字节核对文件名、UTF-8 清单和二进制顺序。检查重名、目录、受限文件名、32 文件及 2 GiB 上限、传输进度、失败、取消、USB 弹出、远端确认、同 ID 重建和会话失效。超限场景只模拟文件大小，不分配或传输 2 GiB 数据。
 - 游戏 ZIP 挂载和移除，已挂载时不显示覆盖入口。
 - Agent 接入页的四个客户端、命令和配置复制、握手与调用记录、全局提醒、过期和被替换的方案、重复点击、跨页冲突、任务成功或失败、后台标签暂停、登出清理及图形桌面焦点保护。`agents.cjs` 只使用模拟客户端记录和剪贴板，不能据此认定第三方客户端已经连通。
 
-脚本会输出实际工具版本。默认依次执行跨主机任务、多宿主机与联网、控制台、批量操作四个场景，分别输出以 `PASS placement`、`PASS local default/online start`、`PASS 53 writes, including 11 deletes` 和 `PASS batch selection` 开头的验收结果。测试中的 503、409 和 401 由模拟接口主动返回。
+脚本会输出实际工具版本。默认依次执行桌面传文件、跨主机任务、多宿主机与联网、控制台、批量操作五个场景，分别输出以 `PASS desktop files`、`PASS placement`、`PASS local default/online start`、`PASS 53 writes, including 11 deletes` 和 `PASS batch selection` 开头的验收结果。测试中的 503、409 和 401 由模拟接口主动返回。
 
 浏览器拦截器只在测试中用 `fake-desktop.js` 代替图形传输组件。它会绘制带有 UI TEST 字样的画面，用于检查挂载节点、全屏和会话生命周期，不包含真实桌面数据。
 

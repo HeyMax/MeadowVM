@@ -22,7 +22,7 @@ import (
 	"meadowvm/internal/vm"
 )
 
-const Version = "0.7.0-preview"
+const Version = "0.8.0-preview"
 
 type Host struct {
 	WindowsAccelerator  string `json:"windowsAccelerator"`
@@ -79,6 +79,10 @@ type Snapshot struct {
 	CreatedAt time.Time `json:"createdAt"`
 }
 type Instance struct {
+	DropAttached       bool  `json:"dropAttached,omitempty"`
+	DropCount          int   `json:"dropCount,omitempty"`
+	DropBytes          int64 `json:"dropBytes,omitempty"`
+	dropBusy           bool
 	SetupStopAvailable bool   `json:"setupStopAvailable,omitempty"`
 	ShutdownPending    bool   `json:"shutdownPending,omitempty"`
 	WindowsNIC         string `json:"windowsNIC,omitempty"`

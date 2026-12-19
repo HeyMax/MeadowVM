@@ -302,7 +302,8 @@ func (h host) displayArgs(s Spec) []string {
 		}
 	}
 	controller := "qemu-xhci,id=xhci"
-	if s.DriverISO != "" {
+	// Leave a hotplug port with keyboard, tablet and multiple virtual CDs.
+	if s.DriverISO != "" || (s.ISO != "" && s.Payload != "") {
 		controller += ",p2=8,p3=8"
 	}
 	args := []string{

@@ -234,5 +234,11 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if r.Method == http.MethodPost && strings.HasPrefix(path, "/api/instances/") && strings.HasSuffix(path, "/drop") {
+		deadline := time.Now().Add(31 * time.Minute)
+		ctrl := http.NewResponseController(w)
+		_ = ctrl.SetReadDeadline(deadline)
+		_ = ctrl.SetWriteDeadline(deadline)
+	}
 	g.proxy.ServeHTTP(w, r)
 }

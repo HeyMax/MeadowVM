@@ -360,6 +360,7 @@ function refresh(manual = false) {
   }).catch((e) => {
     if (loggedOut) return;
     connected = false;
+    remote?.drop?.sync();
     batchUI.sync();
     globalThis.MeadowUI?.sync();
     globalThis.AgentHub?.sync();
@@ -443,8 +444,14 @@ function render() {
   // A remote display owns a live socket, held keys, focus and fullscreen state.
   // Inventory polls must never detach it just because free disk space changed.
   const desktopTab = r.page === 'vm' && r.tab === 'desktop' && graphical(vm);
-  if (remote && (!desktopTab || remote.id !== vm?.id || vm?.status !== 'running')) closeDesktop();
+  if (remote && (!desktopTab || remote.id !== vm?.id || vm?.status !== 'running' ||
+      remote.createdAt !== vm.createdAt || remote.peer !== !!state.remote || remote.host !== host.name ||
+      remote.csrf !== state.csrf)) {
+    closeDesktop();
+    viewKey = null;
+  }
   if (desktopTab && remote && remote.id === vm.id && vm.status === 'running') {
+    remote.drop.sync();
     const current = main.querySelector('.heading .status');
     if (current && current.textContent !== vmLabel(vm)) current.replaceWith(vmStatus(vm));
     updateSetupPanel(qs('.setup-panel'), vm, 'desktop');
@@ -3325,6 +3332,7 @@ function closeDesktop() {
   const active = remote;
   if (!active) return;
   remote = null;
+  active.drop?.dispose();
   if (document.fullscreenElement === active.panel) document.exitFullscreen().catch(() => {});
   try {
     active.viewer?.disconnect();
@@ -3384,10 +3392,15 @@ function mountDesktop(v) {
   const fullscreen = qs('[data-action=desktop-full]'), cad = qs('[data-action=desktop-cad]');
   const retry = qs('[data-action=desktop-reconnect]'), disconnect = qs('[data-action=desktop-disconnect]');
   const cover = panel.querySelector('.screen-cover'), caption = panel.querySelector('.screen-caption');
-  const active = { id: v.id, panel, viewer: null, disconnected: false };
+  const active = {
+    id: v.id, name: v.name, createdAt: v.createdAt, peer: !!state.remote, host: state.host.name,
+    csrf: state.csrf, panel, viewer: null, disconnected: false,
+  };
   remote = active;
+  active.drop = desktopDrop(active);
   function report(message, online) {
     if (active !== remote || active.disconnected) return;
+    active.drop.online(!!online);
     const text = String(message || (online ? '显示器已连接' : '连接已断开'));
     const pending = !online && /正在|连接中|重试中|等待|握手/.test(text);
     badge.textContent = online
@@ -3469,6 +3482,314 @@ globalThis.addEventListener('pageshow', (e) => {
     refresh();
   }
 });
+
+
+// Capture native file drags before the viewer handles canvas input. Dropping
+// beside the display must not navigate away from the console or upload a file.
+function fileDrag(event) {
+  const data = event.dataTransfer;
+  return data && (Array.from(data.types || []).includes('Files') || data.files?.length);
+}
+for (const kind of ['dragover','drop']) {
+  document.addEventListener(kind, event => {
+    if (route().tab === 'desktop' && fileDrag(event)) event.preventDefault();
+  }, true);
+}
+
+function desktopDrop(active) {
+  const {panel, id, createdAt, peer, host} = active;
+  const path = '/api/instances/' + encoded(id) + '/drop';
+  const limit = 2 * 1024 ** 3;
+  const stage = panel.querySelector('.desktop-stage');
+  const target = el('strong');
+  const tip = span('');
+  const overlay = div('drop-overlay',div('drop-target',icon('upload'),target,tip));
+  overlay.hidden = true;
+  stage.append(overlay);
+
+  const choose = button('drop-pick','选择文件','plus','desktop-tool drop-choice');
+  const cancel = button('drop-cancel','取消',null,'desktop-tool');
+  const confirm = button('drop-confirm','确认发送到远端','upload','desktop-tool drop-choice');
+  const eject = button('drop-eject','弹出','eject','desktop-tool drop-choice');
+  const title = el('strong');
+  const info = span('');
+  const names = el('ul','drop-files');
+  names.tabIndex = 0;
+  names.setAttribute('aria-label','即将发送的文件');
+  const meter = el('progress');
+  meter.setAttribute('aria-label','文件上传进度');
+  const message = div('drop-message',title,info);
+  message.setAttribute('role','status');
+  const bar = div('desktop-dropbar',icon('usb'),div('drop-copy',message,names,meter),
+    div('drop-actions',choose,cancel,confirm,eject));
+  bar.setAttribute('role','group');
+  bar.setAttribute('aria-label','传送文件');
+  panel.append(bar);
+
+  let online = false, op = null, notice = '', failed = false, picker, last = '', hideTimer;
+  function current() {
+    const r = route(), v = getVM(id);
+    return remote === active && panel.isConnected && r.page === 'vm' && r.id === id && r.tab === 'desktop' &&
+      state?.host.name === host && !!state.remote === peer && !!active.csrf && active.csrf === state.csrf &&
+      connected && !loggedOut && !!accessToken && online && v?.status === 'running' && graphical(v) &&
+      !!createdAt && createdAt === v.createdAt;
+  }
+  function blocked() {
+    if (!current()) return '请等待桌面连接就绪。';
+    if (op || actionBusy) return '请先完成当前操作。';
+    if (getVM(id)?.dropAttached) return '请先弹出 MEADOWDROP，再发送新文件。';
+    return '';
+  }
+  function hideOverlay() {
+    clearTimeout(hideTimer);
+    overlay.hidden = true;
+  }
+  function resetPicker() {
+    picker?.remove();
+    const input = el('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.hidden = true;
+    input.setAttribute('aria-label','选择要传送的文件');
+    input.onchange = () => {
+      if (picker !== input) return;
+      const files = Array.from(input.files);
+      input.value = '';
+      if (files.length) begin(files);
+    };
+    picker = input;
+    bar.append(picker);
+  }
+  function paint() {
+    if (remote !== active) return;
+    const v = getVM(id), attached = !!v?.dropAttached;
+    const ready = current();
+    const phase = op?.phase;
+    const key = JSON.stringify([phase,attached,v?.dropBytes,v?.dropCount,ready,actionBusy,notice,failed]);
+    if (last === key) return;
+    last = key;
+    bar.dataset.phase = phase || (attached ? 'attached' : failed ? 'error' : 'idle');
+    bar.classList.toggle('drop-failed',failed);
+    choose.hidden = !!op || attached;
+    choose.disabled = !!blocked();
+    confirm.hidden = phase !== 'confirm';
+    cancel.hidden = !['confirm','upload','reading'].includes(phase);
+    eject.hidden = !!op || !attached;
+    eject.disabled = !ready || actionBusy;
+    meter.hidden = phase !== 'upload';
+    names.hidden = phase !== 'confirm';
+    names.replaceChildren();
+    const guestHint = v?.windows ? '在 Windows「此电脑」中打开' : '在 Linux 文件管理器中打开';
+    if (phase === 'confirm') {
+      title.textContent = '发送到远端「' + host + '」的「' + v.name + '」？';
+      info.textContent = op.files.length + ' 个文件 · ' + bytes(op.total) + '。远端宿主机将收到文件内容，请确认目标可信。';
+      names.append(...op.files.map(f => el('li','',f.name)));
+    } else if (phase === 'upload') {
+      title.textContent = '正在发送 ' + op.files.length + ' 个文件 · 离开桌面将中断传输';
+      info.textContent = '准备传输 · ' + bytes(op.total);
+      meter.max = Math.max(1,op.total);
+      meter.value = 0;
+    } else if (phase) {
+      title.textContent = {reading:'正在检查文件…', eject:'正在弹出 MEADOWDROP…', sync:'正在核对 USB 状态…'}[phase];
+      info.textContent = '目标 · ' + v.name;
+    } else if (attached) {
+      title.textContent = 'MEADOWDROP · 只读 USB · ' + (v.dropCount || 0) + ' 个文件 · ' + bytes(v.dropBytes ?? 0);
+      info.textContent = notice || guestHint + ' MEADOWDROP，复制完成后再弹出。';
+    } else {
+      title.textContent = notice || '把文件拖到画面，或选择文件';
+      info.textContent = !createdAt ? '无法核对云主机身份，请刷新后重试。' : ready
+        ? (peer ? '发送至远端前会请你确认。' : '') + '只读 USB · 最多 32 个文件，共 2 GiB'
+        : '桌面连接就绪后可传送文件。';
+    }
+  }
+  function stop(text = '', bad = false) {
+    const previous = op;
+    op = null;
+    previous?.xhr?.abort();
+    notice = text;
+    failed = bad;
+    paint();
+  }
+  function sync() {
+    if (!current()) {
+      hideOverlay();
+      if (op) stop('连接已变化，请检查 USB 状态。',true);
+    } else if (getVM(id).dropAttached && ['confirm','reading'].includes(op?.phase)) {
+      stop();
+    } else if (getVM(id).dropAttached && bar.dataset.phase !== 'attached' && !op) {
+      notice = '';
+      failed = false;
+    }
+    paint();
+  }
+  async function checkReceipt(task, expect) {
+    task.phase = 'sync';
+    paint();
+    if (pollTask) await pollTask;
+    if (task !== op) return;
+    await refresh();
+    if (task !== op) return;
+    if (!!getVM(id)?.dropAttached !== expect) stop('尚未核对到 USB 变化，请刷新检查。',true);
+    else stop(expect ? '' : '已弹出 MEADOWDROP');
+  }
+  async function remove() {
+    if (!current() || op || actionBusy || !getVM(id).dropAttached) return;
+    const task = op = {phase:'eject'};
+    notice = '';
+    failed = false;
+    paint();
+    try {
+      const result = await api(path,{instanceId:id},'DELETE');
+      if (op !== task) return;
+      if (!result.ok) throw new Error('未收到弹出确认，请刷新检查。');
+      await checkReceipt(task,false);
+    } catch (e) {
+      if (op === task) stop(e.message,true);
+    }
+  }
+
+  function upload(task) {
+    if (op !== task) return;
+    if (!current() || getVM(id).dropAttached || actionBusy) return stop('目标状态已变化，请重新选择文件。',true);
+    task.phase = 'upload';
+    paint();
+    if (document.fullscreenElement !== panel) bar.scrollIntoView({block:'nearest'});
+    try {
+      const files = task.files.map(f => ({name:f.name,size:f.size}));
+      const header = new TextEncoder().encode(JSON.stringify({files,instanceId:id,createdAt}) + '\n');
+      // Blob references the native files. Never buffer the whole transfer in JS.
+      const data = new Blob([header,...task.files], {type:'application/octet-stream'});
+      const req = task.xhr = new XMLHttpRequest();
+      req.open('POST',path);
+      req.setRequestHeader('Content-Type','application/octet-stream');
+      req.setRequestHeader('Authorization','Bearer ' + accessToken);
+      req.setRequestHeader('X-MeadowVM-CSRF',active.csrf);
+      req.responseType = 'json';
+      req.timeout = 30 * 60 * 1000;
+      req.upload.onprogress = event => {
+        if (task !== op || task.phase !== 'upload') return;
+        const sent = Math.max(0,event.loaded - header.length);
+        meter.value = event.loaded >= data.size ? meter.max : sent;
+        info.textContent = event.loaded >= data.size
+          ? '已上传，正在连接只读 USB…' : bytes(sent) + ' / ' + bytes(task.total);
+      };
+      req.onloadend = () => {
+        if (task !== op) return;
+        if (req.status === 401) return logout();
+        if (req.status === 200 && req.response?.ok === true) {
+          checkReceipt(task,true);
+        } else {
+          stop(req.response?.error || '传输未完成，请检查连接和 USB 状态。',true);
+          refresh();
+        }
+      };
+      req.send(data);
+    } catch {
+      stop('无法读取或发送文件，请重新选择。',true);
+    }
+  }
+  function fileError(files) {
+    if (!files.length || files.some(f => f.webkitRelativePath)) return '请拖入文件，暂不支持文件夹。';
+    if (files.length > 32) return '一次最多发送 32 个文件。';
+    if (files.reduce((n,f)=>n+f.size,0) > limit) return '文件合计超过 2 GiB，请分批发送。';
+    const seen = new Set();
+    for (const {name} of files) {
+      const stem = name.split('.',1)[0].trim();
+      if (!name || name.length > 255 || name.trim() !== name || name.endsWith('.') ||
+          /[<>:"/\\|?*\p{Cc}\p{Cf}\p{Zl}\p{Zp}\uFDD0-\uFDEF\uFFFE\uFFFF]/u.test(name) ||
+          /^(con|prn|aux|nul|clock\$|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])$/i.test(stem) ||
+          /^autorun\s*\.\s*inf$/i.test(name)) {
+        return '包含不支持的文件名，请先重命名。';
+      }
+      const key = name.normalize('NFC').toUpperCase();
+      if (seen.has(key)) return '存在同名文件，请重命名后再发送。';
+      seen.add(key);
+    }
+    return '';
+  }
+  async function begin(files) {
+    if (blocked()) return;
+    const reason = fileError(files);
+    if (reason) return stop(reason,true);
+    notice = '';
+    failed = false;
+    const task = op = {files, total:files.reduce((n,f)=>n+f.size,0), phase:'reading'};
+    paint();
+    try {
+      // Some browsers expose a directory as an unreadable zero-byte File.
+      await Promise.all(files.map(f => f.slice(0,1).arrayBuffer()));
+    } catch {
+      if (task === op) stop('无法读取文件。请检查权限，并只选择文件。',true);
+      return;
+    }
+    if (task !== op) return;
+    if (!peer) return upload(task);
+    task.phase = 'confirm';
+    paint();
+    if (document.fullscreenElement !== panel) bar.scrollIntoView({block:'nearest'});
+    cancel.focus({preventScroll:true});
+  }
+  choose.onclick = () => { if (!blocked()) picker.click(); };
+  cancel.onclick = () => {
+    const sent = !!op?.xhr;
+    stop(sent ? '已取消传输，请检查 USB 状态。' : '已取消发送');
+    if (sent) refresh();
+    choose.focus({preventScroll:true});
+  };
+  confirm.onclick = () => { if (op?.phase === 'confirm') upload(op); };
+  eject.onclick = remove;
+  const drag = event => {
+    if (!fileDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const reason = blocked();
+    if (!reason && failed) {
+      failed = false;
+      notice = '';
+      paint();
+    }
+    const name = peer ? host + ' / ' + active.name : active.name;
+    target.textContent = reason || (peer ? '松开后确认发送至远端「' : '松开发送至「') + name + '」';
+    tip.textContent = reason ? '当前不会发送文件' : '只读 USB · 不会自动运行或写入桌面';
+    overlay.hidden = false;
+    event.dataTransfer.dropEffect = reason ? 'none' : 'copy';
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(hideOverlay,1400);
+  };
+  panel.addEventListener('dragenter',drag,true);
+  panel.addEventListener('dragover',drag,true);
+  panel.addEventListener('dragleave',event => {
+    if (!panel.contains(event.relatedTarget)) hideOverlay();
+  },true);
+  panel.addEventListener('drop',event => {
+    if (!fileDrag(event)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    hideOverlay();
+    if (blocked()) return;
+    const items = Array.from(event.dataTransfer.items || []).filter(item=>item.kind==='file');
+    const files = Array.from(event.dataTransfer.files);
+    if (items.some(item=>item.webkitGetAsEntry?.()?.isDirectory) || (items.length && items.length !== files.length)) {
+      stop('请拖入文件，暂不支持文件夹。',true);
+      return;
+    }
+    begin(files);
+  },true);
+  resetPicker();
+  return {
+    sync,
+    online(value) {
+      if (online && !value) resetPicker();
+      online = value;
+      sync();
+    },
+    dispose() {
+      hideOverlay();
+      stop();
+      picker.remove();
+    },
+  };
+}
 
 function mediaLibrary() {
   const picker = el('input');

@@ -2858,3 +2858,102 @@ dialog form {
 .access-examples .muted { margin-top: 3px; line-height: 1.55; overflow-wrap: anywhere; }
 .access-preview { font-size: 12px; line-height: 1.7; margin-top: 8px; overflow-wrap: anywhere; white-space: pre-line; color: var(--accent); }
 .port-read .command { margin: 0; padding: 4px 6px 4px 10px; max-width: 100%; }
+
+/* The read-only file carrier lives inside the fullscreen element. */
+@media (min-width: 761px) {
+  .desktop-panel:not(:fullscreen):has(.desktop-dropbar) .desktop-stage {
+    height: clamp(260px,calc(100dvh - 386px),730px);
+  }
+  .desktop-panel:not(:fullscreen):has(.desktop-dropbar):has(.windows-boot, .setup-panel) .desktop-stage {
+    height: clamp(240px,calc(100dvh - 452px),680px);
+  }
+}
+body:has(.desktop-dropbar) #toast { top: 94px; bottom: auto; pointer-events: none; }
+.desktop-dropbar {
+  background: var(--chrome);
+  border-top: 1px solid #ffffff17;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 16px;
+  flex: none;
+  min-width: 0;
+}
+.desktop-dropbar > .icon { color: #8ce1bb; width: 22px; height: 22px; }
+.drop-copy { flex: 1; min-width: 0; }
+.drop-message { display: flex; gap: 2px 12px; flex-wrap: wrap; align-items: baseline; overflow-wrap: anywhere; }
+.drop-message strong { font-size: 13px; font-weight: 550; }
+.drop-message span { color: var(--screen-muted); font-size: 12px; }
+.drop-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 5px; }
+.desktop-tool.drop-choice {
+  background: #34483f;
+  border: 1px solid #8ce1bb44;
+  color: #abf0ce;
+  font-weight: 550;
+  min-height: 34px;
+}
+.desktop-tool.drop-choice:not(:disabled):hover { background: #405c50; }
+.desktop-dropbar[data-phase=attached] { background: #183129; }
+.desktop-dropbar[data-phase=confirm] { background: #332b20; }
+.desktop-dropbar[data-phase=confirm] > .icon { color: #ffda96; }
+.desktop-dropbar.drop-failed > .icon,
+.desktop-dropbar.drop-failed .drop-message strong { color: #ffaaa7; }
+.drop-copy progress { display: block; margin: 7px 0 2px; height: 4px; background: #ffffff20; --success: #79d6ac; --hover: #ffffff1a; }
+.drop-files {
+  margin: 7px 0 0;
+  padding: 0 4px 0 20px;
+  font-size: 12px;
+  overflow: auto;
+  max-height: min(95px,12dvh);
+  overflow-wrap: anywhere;
+  color: #ffe3b1;
+}
+.drop-files li { white-space: pre-wrap; unicode-bidi: plaintext; }
+.drop-overlay {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  padding: 22px;
+  text-align: center;
+  pointer-events: none;
+  background: #0a251fd9;
+  backdrop-filter: blur(5px);
+  overflow: hidden;
+}
+.drop-overlay:before {
+  content: "";
+  position: absolute;
+  inset: 11px;
+  border: 2px dashed #9fe9cbaa;
+  border-radius: 12px;
+}
+.drop-target {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.drop-target .icon {
+  width: 48px;
+  height: 48px;
+  background: #9fe9cb22;
+  padding: 11px;
+  border-radius: 14px;
+  color: #acffda;
+}
+.drop-target strong { font-size: clamp(15px,2.3vw,21px); font-weight: 550; }
+.drop-target span { font-size: 13px; color: #d4e5db; }
+.desktop-panel:fullscreen:has(.desktop-dropbar[data-phase=confirm]) .desktop-dropbar { max-height: 52dvh; overflow-y: auto; }
+@media (max-width: 640px) {
+  .desktop-dropbar { padding: 10px 12px; gap: 8px; }
+  .desktop-dropbar > .icon { display: none; }
+  .desktop-dropbar[data-phase=confirm] { flex-wrap: wrap; }
+  .desktop-dropbar[data-phase=confirm] .drop-copy { flex-basis: 100%; }
+  .desktop-dropbar .drop-actions { margin-left: auto; }
+  .desktop-tool.drop-choice { padding: 0 9px; }
+  .drop-target .icon { width: 39px; height: 39px; padding: 8px; }
+}

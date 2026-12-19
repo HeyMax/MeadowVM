@@ -123,6 +123,10 @@ func (a *API) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		web.ServeAsset(w, r)
 		return
 	}
+	if strings.HasPrefix(p, "/api/instances/") && strings.HasSuffix(p, "/drop") {
+		a.drop(w, r)
+		return
+	}
 	if r.Method == "POST" && strings.HasPrefix(p, "/api/images/") && strings.HasSuffix(p, "/import") {
 		a.importImage(w, r)
 		return

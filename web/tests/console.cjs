@@ -1345,7 +1345,12 @@ async function test(browser) {
     browser.version(),
   );
   try {
+    if (process.env.MEADOWVM_ONLY_DROP) {
+      await require('./drop.cjs')(browser, fixture, origin, output);
+      return;
+    }
     if (!process.env.MEADOWVM_ONLY_BATCH) {
+      if (!process.env.MEADOWVM_ONLY_FLEET) await require('./drop.cjs')(browser, fixture, origin, output);
       await require('./dispatch.cjs')(browser, fixture, origin, output);
       await require('./fleet.cjs')(browser, fixture, origin, output);
       if (!process.env.MEADOWVM_ONLY_FLEET) await test(browser);

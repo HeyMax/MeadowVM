@@ -140,6 +140,9 @@ func (m *Manager) load() error {
 				}
 			}
 		}
+		if e == nil {
+			m.recoverDrop(&v, live)
+		}
 		if v.Setup == "installing" {
 			v.Setup = "error"
 			v.SetupMessage = "上次安装已中断，请重试"
@@ -226,7 +229,7 @@ func (m *Manager) watch() {
 			m.mu.Lock()
 			var candidates []Instance
 			for _, v := range m.items {
-				if v.Status == "running" {
+				if v.Status == "running" && !v.dropBusy {
 					candidates = append(candidates, *v)
 				}
 			}
@@ -247,7 +250,7 @@ func (m *Manager) watch() {
 					m.mu.Lock()
 					defer m.mu.Unlock()
 					current := m.items[v.ID]
-					if current == nil || current.Status != "running" || current.epoch != v.epoch {
+					if current == nil || current.Status != "running" || current.epoch != v.epoch || current.dropBusy {
 						return
 					}
 					if err != nil {
@@ -263,6 +266,11 @@ func (m *Manager) watch() {
 						current.Status = "stopped"
 						current.ShutdownPending = false
 						current.Error = ""
+						if current.DropAttached {
+							if e := m.forgetDrop(current); e != nil {
+								current.Error = e.Error()
+							}
+						}
 						_ = m.save(current)
 						m.audit("guest-stop", v.ID, "ok")
 					}

@@ -153,7 +153,7 @@ func (m *Manager) actionLocked(id, op string) (<-chan error, error) {
 	if v.Setup == "installing" && op != "force-stop" {
 		return nil, errors.New("正在安装桌面，请稍候")
 	}
-	if transient(v.Status) {
+	if transient(v.Status) || v.dropBusy {
 		return nil, errors.New("有操作正在进行，请稍后再试")
 	}
 	s := m.spec(*v)
@@ -345,6 +345,11 @@ func (m *Manager) queue(v *Instance, op string, snap Snapshot) <-chan error {
 		defer m.mu.Unlock()
 		if op == "start-online" && !live && stateErr == nil && err != nil {
 			v.Network = "isolated"
+		}
+		if v.DropAttached && stateErr == nil && (!live || (op == "restart" && err == nil)) {
+			if e := m.forgetDrop(v); e != nil && err == nil {
+				err = e
+			}
 		}
 		if err == nil && op == "snapshot-create" {
 			v.Snapshots = append(v.Snapshots, snap)

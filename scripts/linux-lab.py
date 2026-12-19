@@ -232,6 +232,149 @@ finally:
 """
 
 
+
+# Runs as root *inside the disposable guest*, via its generated SSH identity.
+# No device names are supplied by the sender. Only the exact VM-bound QEMU
+# USB serial is eligible, and the device is opened read-only. The root disk,
+# even if it has a matching volume label, cannot be selected.
+GUEST_DROP = r"""
+import hashlib, json, os, re, stat, subprocess, sys, tempfile, time
+from pathlib import Path
+
+
+def require(condition):
+    if not condition:
+        raise ValueError('mismatch')
+
+
+def inspect_fat(read, sectors):
+    mbr = read(0, 512)
+    u16 = lambda b, pos: int.from_bytes(b[pos:pos + 2], 'little')
+    u32 = lambda b, pos: int.from_bytes(b[pos:pos + 4], 'little')
+    start = u32(mbr, 454)
+    require(mbr[510:] == b'\x55\xaa' and mbr[450] == 12 and start == 2048
+            and start + u32(mbr, 458) == sectors)
+    bpb = read(start * 512, 512)
+    require(bpb[71:90] == b'MEADOWDROP FAT32   ' and bpb[510:] == b'\x55\xaa'
+            and u16(bpb, 11) == 512 and u32(bpb, 32) == sectors - start)
+    table, size = start + u16(bpb, 14), u32(bpb, 36)
+    first, spc = table + bpb[16] * size, bpb[13]
+    require(bpb[16] == 2 and spc in (1, 2, 4, 8) and 0 < size <= 8192 and first < sectors)
+    fat = read(table * 512, size * 512)
+    seen = set()
+
+    def chain(cluster):
+        result = bytearray()
+        while cluster < 0x0ffffff8:
+            require(2 <= cluster < min(len(fat) // 4, (sectors - first) // spc + 2)
+                    and cluster not in seen and len(result) < 2 * 1024 * 1024)
+            seen.add(cluster)
+            result.extend(read((first + (cluster - 2) * spc) * 512, spc * 512))
+            cluster = u32(fat, cluster * 4) & 0x0fffffff
+        return result
+
+    directory = chain(u32(bpb, 44))
+    require(directory[:11] == b'MEADOWDROP ' and directory[11] == 8)
+    names, long = {}, bytearray()
+    for offset in range(32, len(directory), 32):
+        entry = directory[offset:offset + 32]
+        if not entry[0]:
+            break
+        if entry[11] == 15:
+            long = entry[1:11] + entry[14:26] + entry[28:32] + long
+            continue
+        name = long.decode('utf-16le').split('\0', 1)[0]
+        long.clear()
+        length = u32(entry, 28)
+        cluster = u16(entry, 20) << 16 | u16(entry, 26)
+        require(entry[11] == 0x21 and name and name not in names and (cluster == 0) == (length == 0))
+        content = chain(cluster) if cluster else b''
+        require(length <= len(content) < length + spc * 512)
+        names[name] = [length, hashlib.sha256(content[:length]).hexdigest()]
+    return names
+
+
+def module(name):
+    try:
+        subprocess.run(['modprobe', name], capture_output=True, timeout=4)
+    except FileNotFoundError:
+        pass
+
+
+def probe():
+    serial, boot, payload = sys.argv[1:]
+    expected = json.loads(payload)
+    if Path('/proc/sys/kernel/random/boot_id').read_text().strip() != boot:
+        return 'rebooted'
+    if expected:
+        for driver in ('xhci_pci', 'usb_storage', 'sd_mod'):
+            module(driver)
+    until = time.monotonic() + 32
+    while time.monotonic() < until:
+        devices = []
+        for path in Path('/sys/bus/usb/devices').glob('*/serial'):
+            try:
+                if path.read_text().strip() == serial:
+                    devices.append(path.parent.resolve())
+            except FileNotFoundError:
+                pass
+        if not devices and not expected:
+            return 'absent'
+        if expected and len(devices) == 1:
+            drives = [p for p in Path('/sys/class/block').glob('sd*')
+                      if re.fullmatch('sd[a-z]+', p.name) and devices[0] in p.resolve().parents]
+            if len(drives) == 1:
+                disk = drives[0]
+                node = Path('/dev') / disk.name
+                part = Path(str(node) + '1')
+                if node.exists() and part.exists():
+                    break
+        time.sleep(.4)
+    else:
+        return 'usb-timeout' if not devices else 'block-timeout'
+    require((disk / 'ro').read_text().strip() == '1')
+    sectors = int((disk / 'size').read_text())
+    require(65525 < sectors < 128 * 1024 * 2)
+    devnum = lambda p: os.makedev(*map(int, (p / 'dev').read_text().split(':')))
+    fd = os.open(node, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        require(stat.S_ISBLK(st.st_mode) and st.st_rdev == devnum(disk))
+        require(inspect_fat(lambda off, n: os.pread(fd, n, off), sectors) == expected)
+    finally:
+        os.close(fd)
+    module('vfat')
+    if 'vfat' not in Path('/proc/filesystems').read_text().split():
+        return 'raw-no-vfat'
+    # Optional second check via the kernel filesystem driver. Never mount
+    # anything until the serial, label, partition and raw content all match.
+    p = Path('/sys/class/block') / part.name
+    require(p.resolve().parent == disk.resolve() and int((p / 'start').read_text()) == 2048
+            and stat.S_ISBLK(part.lstat().st_mode) and part.stat().st_rdev == devnum(p))
+    point = Path(tempfile.mkdtemp(prefix='meadowdrop-'))
+    try:
+        mount = subprocess.run(['mount', '-t', 'vfat', '-o', 'ro,nosuid,nodev,noexec,utf8=1',
+                                str(part), str(point)], capture_output=True, timeout=6)
+        if mount.returncode:
+            return 'raw-no-mount'
+        try:
+            require({f.name: [f.stat().st_size, hashlib.sha256(f.read_bytes()).hexdigest()]
+                     for f in point.iterdir()} == expected)
+        finally:
+            subprocess.run(['umount', str(point)], check=True, capture_output=True, timeout=6)
+    finally:
+        point.rmdir()
+    return 'mounted'
+
+
+if __name__ == '__main__':
+    try:
+        print(probe())
+    except Exception:
+        print('verification-failed')
+"""
+
+
 class Lab:
     def __init__(self, root, args, remote=False):
         self.root = root
@@ -259,7 +402,8 @@ class Lab:
 
     def request(self, method, path, data=None, expect=200, anonymous=False):
         check(path.startswith("/api/") and self.port, "invalid local API target")
-        headers = {"Content-Type": "application/json", "Origin": f"http://127.0.0.1:{self.port}"}
+        media = "application/octet-stream" if isinstance(data, bytes) else "application/json"
+        headers = {"Content-Type": media, "Origin": f"http://127.0.0.1:{self.port}"}
         if not anonymous:
             headers["Authorization"] = "Bearer " + self.token
             if method != "GET":
@@ -267,7 +411,8 @@ class Lab:
         timeout = 45 if path == DISPATCH + "/preview" else 15
         c = http.client.HTTPConnection(LOOPBACK, self.port, timeout=timeout)
         try:
-            c.request(method, path, body=None if data is None else json.dumps(data).encode(), headers=headers)
+            body = data if data is None or isinstance(data, bytes) else json.dumps(data).encode()
+            c.request(method, path, body=body, headers=headers)
             r = c.getresponse()
             section = path.split("/")[2]
             if path.startswith(DISPATCH + "/"):
@@ -558,6 +703,91 @@ class Lab:
               and sha256(disk) == original and not listeners(target["sshPort"]), "source or cleanup mismatch")
         ok("cold copy: same ID, marker and SSH identity; new port, isolation, unchanged stopped source disk")
 
+
+    def drop(self, key, boot, remote):
+        """Use only the SSH gateway for mutation and check the peer independently."""
+        check(key in remote.ids and self.port != remote.port and self.state()["remote"],
+              "drop test must use the registered peer gateway")
+        vm = self.current(key)
+        check(vm["desktop"] and vm["status"] == "running", "drop needs running graphical Linux")
+        path = f"/api/instances/{key}/drop"
+        wrong = "v-" + ("0" if key[2] != "0" else "1") + key[3:]
+        # Mirror vm.identity / dropSerial, not device enumeration order.
+        ident = bytearray(hashlib.sha256(
+            f"meadowvm-v1\0{key}\0{remote.home / 'vms' / key}".encode()).digest())
+        ident[6] = ident[6] & 15 | 0x50
+        serial = "MD" + ident[:8].hex()
+
+        def post(batch, expect=200, *, client=self, anonymous=False, **changes):
+            manifest = {"instanceId": key, "createdAt": vm["createdAt"],
+                        "files": [{"name": name, "size": len(data)} for name, data in batch]}
+            manifest.update(changes)
+            data = json.dumps(manifest, ensure_ascii=False, separators=(",", ":")).encode() + b"\n"
+            result = client.request("POST", path, data + b"".join(buf for _, buf in batch), expect, anonymous)
+            if expect == 200:
+                check(result == {"ok": True}, "drop response")
+
+        def inventory(files):
+            for endpoint in (self, remote):
+                v = endpoint.current(key)
+                check(v["status"] == "running" and v["createdAt"] == vm["createdAt"]
+                      and v.get("dropAttached", False) == bool(files) and v.get("dropCount", 0) == len(files)
+                      and v.get("dropBytes", 0) == sum(len(data) for _, data in files), "drop inventory mismatch")
+
+        def guest(files):
+            expected = {name: [len(data), hashlib.sha256(data).hexdigest()] for name, data in files}
+            command = shlex.join(["doas", "-n", "python3", "-I", "-S", "-c", GUEST_DROP,
+                                  serial, boot, json.dumps(expected)])
+            result = remote.cli("ssh", key, command, timeout=75)
+            if not files:
+                check(result == "absent", "MEADOWDROP still present or guest restarted")
+                return
+            messages = {
+                "mounted": "guest USB, FAT32 raw and read-only VFAT mount",
+                "raw-no-vfat": "guest USB and raw FAT32 only (guest lacks vfat)",
+                "raw-no-mount": "guest USB and raw FAT32 only (VFAT mount unavailable)",
+            }
+            if result in ("rebooted", "usb-timeout", "block-timeout", "verification-failed"):
+                raise Failure("MEADOWDROP guest " + result)
+            check(result in messages, "unexpected guest USB verifier response")
+            ok("MEADOWDROP: " + messages[result] + ", exact filenames, sizes and SHA-256")
+
+        inventory([])
+        guest([])
+        small = [("test.txt", b"no")]
+        post(small, 401, anonymous=True)
+        bad = copy.copy(self)
+        bad.csrf = ""
+        post(small, 403, client=bad)
+        post(small, 400, instanceId=wrong)
+        post(small, 409, createdAt="2000-01-01T00:00:00Z")
+        post(small, 400, files=[{"name": "huge", "size": (2 << 30) + 1}])
+        post(small, 400, files=[{"name": "short", "size": 1}])
+        post([(f"file-{i}", b"") for i in range(33)], 400)
+        post([("../escape", b"")], 400)
+        post([("AutoRun.InF", b"")], 400)
+        post([("same", b""), ("SAME", b"")], 400)
+        inventory([])
+        ok("gateway drops rejected without authorization/CSRF or with wrong identity, invalid names, lengths or count")
+        for files in [
+            [("MiXeD-文件传输.txt", secrets.token_bytes(69157)), ("empty.bin", b""),
+             ("space and CASE.zip", secrets.token_bytes(513))],
+            [("second-开箱.bin", secrets.token_bytes(8231))],
+        ]:
+            post(files)
+            inventory(files)
+            post(small, 409)
+            self.request("DELETE", path, {"instanceId": wrong}, expect=403)
+            bad.request("DELETE", path, {"instanceId": key}, expect=403)
+            inventory(files)
+            guest(files)
+            check(self.request("DELETE", path, {"instanceId": key}) == {"ok": True}, "drop eject response")
+            inventory([])
+            guest([])
+            self.request("DELETE", path, {"instanceId": key}, expect=409)
+        check(remote.boot(key) == boot, "drop changed the remote guest boot ID")
+        ok("SSH gateway MEADOWDROP: no overwrite, safe eject, reattach, guest disappearance and unchanged boot ID")
+
     def fleet(self, remote, ssh_port, local_id, source_id, identity):
         self.request("POST", f"/api/instances/{local_id}/start", {}, 202)
         local_boot = self.boot(local_id)
@@ -602,6 +832,7 @@ class Lab:
         first = proxy.boot(key)
         check(first != local_boot and remote.current(key)["ready"], "wrong remote SSH guest")
         proxy.desktop(key)
+        proxy.drop(key, first, remote)
         fresh = self.request("POST", entry + "/refresh", {})
         check(fresh["online"] and fresh["id"] == host["id"]
               and [v["id"] for v in fresh["instances"]] == [key], "refreshed remote inventory")
