@@ -197,6 +197,14 @@ func TestTransferAdmission(t *testing.T) {
 		}
 	}
 	*v = original
+	img := m.catalog[v.ImageID]
+	img.Deprecated = true
+	m.catalog[v.ImageID] = img
+	if _, e := m.CheckExport(v.ID); e == nil {
+		t.Fatal("deprecated image accepted")
+	}
+	img.Deprecated = false
+	m.catalog[v.ImageID] = img
 	m.volumes["d"] = Volume{InstanceID: v.ID}
 	if _, e := m.CheckExport(v.ID); e == nil {
 		t.Fatal("attached volume")

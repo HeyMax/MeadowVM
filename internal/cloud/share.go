@@ -33,6 +33,9 @@ func (m *Manager) ShareImage(ctx context.Context, id string, dst io.Writer) erro
 	if err = copyDigest(ctx, io.Discard, f, im, progress); err != nil {
 		return err
 	}
+	if dst == io.Discard {
+		return nil
+	}
 	if _, err = f.Seek(0, 0); err != nil {
 		return err
 	}

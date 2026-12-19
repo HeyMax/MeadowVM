@@ -19,6 +19,11 @@ jobs:
           go-version: '1.25.x'
           cache: false
       - run: go mod verify && go vet ./...
+      - name: Install offline disk test tools
+        run: |
+          sudo -n apt-get update -qq
+          sudo -n apt-get install -y --no-install-recommends qemu-utils
+          command -v qemu-img && command -v qemu-io
       - run: go test -race -count=1 ./...
       - run: python3 -I -B scripts/check-catalog.py --offline
       - name: Check console scripts

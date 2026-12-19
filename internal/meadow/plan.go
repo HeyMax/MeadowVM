@@ -207,6 +207,16 @@ func planFor(s cloud.State, raw string, i Intent, focus string, prior *Intent, d
 	clarify := func(text string, suggestions ...string) (Reply, *proposal, string, *Intent) {
 		return reply("clarify", text, suggestions...), nil, "", &i
 	}
+	if i.Action == "fleet" {
+		target := Link{"打开宿主机", "#host"}
+		if has(q, "迁移", "migrate", "migration") {
+			return respond(answer("请在本机控制台的「宿主机」里选择「冷迁移」。目前只支持已正常关机、没有快照和附加盘的同架构 Linux 云主机。系统盘和 SSH 私钥会传给你确认的目标。源机保留，请勿同时启动两台。暂不支持热迁移。", target))
+		}
+		if has(q, "同步镜像", "镜像同步", "sync image") {
+			return respond(answer("在镜像库准备好 Linux 云镜像，再到本机「宿主机 → 同步镜像」选择已登记的同架构目标。两端都会核对摘要，已有相同缓存时会跳过传输。", target, Link{"打开镜像库", "#images"}))
+		}
+		return respond(answer("请在本机「宿主机」里登记已核对 SSH 指纹的工作站，然后点该页的「创建云主机」。填写规格后会比较本机和远端的容量、加速方式与镜像缓存。选好位置再确认。当前没有创建或连接任何主机。", target))
+	}
 	if i.Action == "access" {
 		if i.System == "macos" {
 			return respond(answer("macOS 实验环境的网络单独设置。新建默认允许联网（NAT），安装时也可选择隔离。Meadow 不会读取或同步宿主机代理。", Link{"查看原生面板入口", "#images"}))

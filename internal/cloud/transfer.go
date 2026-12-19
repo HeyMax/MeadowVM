@@ -27,7 +27,7 @@ type transferSpec struct {
 
 func (m *Manager) checkTransferSpec(doc transferSpec) error {
 	img, ok := m.catalog[doc.Request.ImageID]
-	if doc.Arch != runtime.GOARCH || !ok || img.Arch != doc.Arch || mediaID.MatchString(doc.Request.ImageID) || img.ID != doc.Request.ImageID {
+	if doc.Arch != runtime.GOARCH || !ok || img.Deprecated || img.Arch != doc.Arch || mediaID.MatchString(doc.Request.ImageID) || img.ID != doc.Request.ImageID {
 		return errors.New("仅支持同架构且使用受信任目录镜像的 Linux 云主机")
 	}
 	if !validID.MatchString(doc.ID) || doc.CreatedAt.IsZero() || doc.SSHPort < 1024 || doc.SSHPort > 65535 || doc.Request.UseNetKVM || doc.Request.InitialNetwork != "" {

@@ -34,6 +34,8 @@ func TestFleetGatewayBoundaries(t *testing.T) {
 		{"POST", "/api/session", "", origin, 401},
 		{"POST", "/api/hosts", session, origin, 403},
 		{"POST", "/api/hosts/other/open", session, origin, 403},
+		{"GET", "/api/dispatch", session, origin, 403},
+		{"POST", "/api/dispatch/confirm", session, origin, 403},
 		{"POST", "/api/macos/open", session, origin, 403},
 		{"POST", "/api/ticket", session, origin, 403},
 		{"GET", "/api/desktop/foo", session, "", 403},

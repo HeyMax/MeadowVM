@@ -65,6 +65,26 @@
 | POST /api/hosts/{id}/open | 发送 `{}` 或提供运行中图形主机的 instanceId。返回临时回环 url，含一次性登录票据，严禁记录 |
 | DELETE /api/hosts/{id} | 发送 `{}`。移除登记及本地网关，保留对端数据 |
 
+### 调度与传输
+
+仅发起端浏览器会话可操作。远端网关不能再次调度。具体流程见[0.7 使用指南](0.7.md)。
+
+| 方法和路径 | 行为 |
+| --- | --- |
+| POST /api/dispatch/preview | 传下方一种任务。返回 id、expiresAt、kind、recommended 及 candidates。候选包含 hostId、label、eligible、reason、arch、cached、availableMiB 与 freeDiskGiB |
+| POST /api/dispatch/confirm | 仅传 id 和 hostId。必须使用同一会话三分钟内最新的预览和其中可用的目标。返回 202 和单个任务，重复或越权提交返回 409 |
+| GET /api/dispatch | 返回本会话 jobs。检查 status（running、succeeded 或 failed）、message、bytes 及可选 instanceId。bytes 仅统计发送的文件流，不含 SSH 开销 |
+
+创建会比较本机和已登记的远端，选中本机时 hostId 为 `local`。同步和迁移只检查指定的远端。以下每行是独立的请求体，示例 ID 需替换为实际清单里的值。
+
+```jsonl
+{"kind":"create","request":{"name":"compile","imageId":"alpine-3.25.1","cpus":2,"memoryMiB":2048,"diskGiB":8,"network":"isolated","desktop":false}}
+{"kind":"image","hostId":"HOST_ID","imageId":"alpine-3.25.1"}
+{"kind":"migrate","hostId":"HOST_ID","instanceId":"INSTANCE_ID"}
+```
+
+同一目标同时执行一个任务，发起端最多四个并发。最多保留 128 个任务，完成记录最长保留两小时。管理进程重启会清空记录。
+
 ### 虚拟机网络
 
 网络只允许 `isolated` 和 `nat`。后者可访问宿主机、局域网和外网。以下例子在继续隔离的同时，将客户机 TCP 80 映射为宿主机 127.0.0.1 的 18080。

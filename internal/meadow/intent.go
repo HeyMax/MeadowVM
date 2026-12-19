@@ -196,6 +196,11 @@ func guardIntent(s string) string {
 }
 func offline(text string, prev *Intent) Intent {
 	s := normalize(text)
+	// A request for another host must never become a local create/start plan.
+	// Keep host names and connection details away from optional model providers.
+	if has(s, "冷迁移", "热迁移", "迁移虚拟机", "迁移云主机", "迁移到", "同步镜像", "镜像同步", "多宿主机", "多台宿主机", "跨宿主机", "调度到", "远端宿主机", "远程宿主机", "远端创建", "远程创建", "另1台电脑", "另1台宿主机", "哪台宿主机", "部署到远端", "remote host", "cold migrate", "live migration", "sync image", "another host") {
+		return Intent{Action: "fleet"}
+	}
 	i := specs(s)
 	// The network choice is derived from the user's explicit words, never
 	// inferred by the model. It survives edits to the rest of a proposal.

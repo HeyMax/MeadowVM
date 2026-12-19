@@ -4,11 +4,12 @@ package dispatch
 
 import (
 	"errors"
+	"sort"
+	"time"
+
 	"meadowvm/internal/cloud"
 	"meadowvm/internal/fleet"
 	"meadowvm/internal/images"
-	"sort"
-	"time"
 )
 
 type Task struct {

@@ -62,6 +62,14 @@ func TestSessionBoundary(t *testing.T) {
 		t.Fatal("empty session")
 	}
 	test("POST", "/api/ticket", s.AccessToken, a.csrf, "{}", 404, nil)
+	test("POST", "/internal/receive", a.Key, a.csrf, "{}", 403, func(r *http.Request) { r.Header.Set("Content-Type", "application/octet-stream") })
+	test("POST", "/internal/receive", s.AccessToken, a.csrf, "{}", 403, func(r *http.Request) {
+		r.RemoteAddr = "local-cli"
+		r.Header.Set("Content-Type", "application/octet-stream")
+	})
+	test("GET", "/api/dispatch", a.Key, "", "", 403, nil)
+	test("POST", "/api/dispatch/confirm", s.AccessToken, "", "{}", 403, nil)
+	test("GET", "/api/dispatch", s.AccessToken, "", "", 403, func(r *http.Request) { r.Header.Set("X-MeadowVM-Remote", "1") })
 	test("GET", "/api/state", s.AccessToken, "", "", 200, nil)
 	test("POST", "/api/instances", s.AccessToken, "", "{}", 403, nil)
 	test("POST", "/api/instances/v-123456789abc/stop-setup", s.AccessToken, a.csrf, "{}", 403, nil)

@@ -264,3 +264,18 @@ func TestCreationNetworkIntent(t *testing.T) {
 		t.Fatal("cancellation became an edit")
 	}
 }
+
+func TestFleetGuidanceNeverCreatesLocally(t *testing.T) {
+	a, h := newLab(t)
+	for _, tc := range []struct{ text, expected string }{
+		{"帮我在另一台宿主机创建一台 Debian", "创建云主机"},
+		{"同步镜像到远端宿主机", "摘要"},
+		{"把它迁移到工作站", "私钥"},
+		{"create ubuntu on a remote host", "宿主机"},
+	} {
+		r, err := a.Chat(context.Background(), "owner", Message{Text: tc.text, Provider: "no-provider"})
+		if err != nil || r.Kind != "answer" || r.Plan != nil || !strings.Contains(r.Text, tc.expected) || h.count != 0 {
+			t.Fatal(tc, r, err)
+		}
+	}
+}

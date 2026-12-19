@@ -77,6 +77,11 @@ func (s *Service) Jobs(owner string) []Job {
 func (s *Service) Preview(ctx context.Context, owner string, t Task) (Plan, error) {
 	ctx, cancel := context.WithTimeout(ctx, 36*time.Second)
 	defer cancel()
+	if t.Request != nil {
+		// Own the plan's immutable request even when called by a non-HTTP adapter.
+		q := *t.Request
+		t.Request = &q
+	}
 	src := local(s.cloud.State())
 	p := Plan{ID: cloud.Token(16), Kind: t.Kind, owner: owner, task: t}
 	if err := p.validate(s.cloud, src); err != nil {
@@ -140,7 +145,9 @@ func (s *Service) Preview(ctx context.Context, owner string, t Task) (Plan, erro
 			delete(s.plans, id)
 		}
 	}
-	s.plans[p.ID] = p
+	saved := p
+	saved.Candidates = append([]Candidate(nil), p.Candidates...)
+	s.plans[p.ID] = saved
 	return p, nil
 }
 
@@ -281,7 +288,7 @@ func (s *Service) execute(ctx context.Context, p Plan, c Candidate, j *Job) (fle
 	if h.ID == "local" {
 		return waitForStart(ctx, s.cloud, *p.task.Request)
 	}
-	return s.peers.Deliver(ctx, h.ID, func(w io.Writer) error {
+	return s.peers.Deliver(ctx, h.ID, func(ctx context.Context, w io.Writer) error {
 		if err := json.NewEncoder(w).Encode(header{Task: p.task, Arch: h.Arch, SHA256: c.digest, Reuse: c.Cached && p.Kind == "image"}); err != nil {
 			return errors.New("目标连接已中断")
 		}

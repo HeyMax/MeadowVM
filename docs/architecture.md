@@ -19,4 +19,10 @@
 4. 复用 `gateway.go` 的独立浏览器来源、一次性票据与会话检查。脚本由本机提供。远端不能继续添加第三台宿主机。移除登记只关闭连接。
 5. 运行 `go test -race ./internal/fleet`。至少覆盖冒用本机、重复节点、断线重连、身份变化、移除与刷新并发、过期票据、跨来源请求和取消后连接回收。实测时核对远端启动标识与本机资源，附脱敏结果。
 
+## 可选的调度和传输支持
+
+`internal/dispatch` 将资源清单转为候选列表，确认后只向选中的节点发送任务。添加只读连接器时可以仅实现 `fleet.Connector`，不要声明传输能力。要支持写入，另实现 `fleet.Sender` 并声明匹配的 `DeliveryProtocol`。必须在同一连接核实接收节点身份后，才可调用写入回调。连接取消和登记移除要能中断发送。禁止将任何请求参数拼入远端 shell。
+
+`internal/cloud/share.go` 负责镜像完整性，`internal/cloud/transfer.go` 管理源机锁、同名检查及目标登记，`internal/backup/transfer.go` 约束文件顺序、长度和摘要。变更格式要升级协议并补拒绝旧流、截断、尾随和目标冲突测试。安装 qemu-utils 后运行 `go test -race ./internal/dispatch ./internal/cloud ./internal/backup ./internal/fleet`。
+
 这是编译时接口。仓库不会自动加载贡献者提供的二进制或脚本。新功能应保留单机使用方式，避免把新服务变成所有人的运行依赖。

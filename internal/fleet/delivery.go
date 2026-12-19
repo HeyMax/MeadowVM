@@ -13,7 +13,7 @@ import (
 // Commands never include user data. The fixed helper proves its node identity
 // on the same SSH connection before receiving a header or sensitive bytes.
 type Sender interface {
-	Deliver(context.Context, Target, string, func(io.Writer) error) (Receipt, error)
+	Deliver(context.Context, Target, string, func(context.Context, io.Writer) error) (Receipt, error)
 }
 type Receipt struct {
 	Result     string `json:"result"`
@@ -22,7 +22,7 @@ type Receipt struct {
 
 const DeliveryProtocol = 1
 
-func (r *Registry) Deliver(ctx context.Context, id string, write func(io.Writer) error) (Receipt, error) {
+func (r *Registry) Deliver(ctx context.Context, id string, write func(context.Context, io.Writer) error) (Receipt, error) {
 	r.mu.Lock()
 	h, ok := r.hosts[id]
 	sender, canSend := r.transport.(Sender)
@@ -41,7 +41,7 @@ func (r *Registry) Deliver(ctx context.Context, id string, write func(io.Writer)
 	return sender.Deliver(ctx, h.Target, h.NodeID, write)
 }
 
-func (SSH) Deliver(ctx context.Context, t Target, expected string, write func(io.Writer) error) (Receipt, error) {
+func (SSH) Deliver(ctx context.Context, t Target, expected string, write func(context.Context, io.Writer) error) (Receipt, error) {
 	args, err := sshArgs(t)
 	if err != nil {
 		return Receipt{}, err
@@ -69,7 +69,7 @@ func (SSH) Deliver(ctx context.Context, t Target, expected string, write func(io
 	if !handshake.Stop() || err != nil || line != "meadowvm/1 "+expected+"\n" {
 		return Receipt{}, ErrIdentity
 	}
-	if err = write(input); err != nil {
+	if err = write(ctx, input); err != nil {
 		return Receipt{}, err
 	}
 	if err = input.Close(); err != nil {
